@@ -142,6 +142,10 @@ func wall(x: float, z: float, sx: float, sz: float) -> void:
 	block(self,Vector3(x,1.48,z),Vector3(sx+0.06,0.22,sz+0.06),Color("315a76"))
 	block(self,Vector3(x,1.73,z),Vector3(sx+0.12,0.13,sz+0.12),Color("344f69"))
 	block(self,Vector3(x,1.81,z),Vector3(sx+0.065,0.035,sz+0.065),Color("537995"))
+	if sx>2.0 and sz<1.0:
+		for face in [-1,1]:
+			for n in range(3):
+				light_strip(Vector3(x+(float(n)-1.0)*sx*0.28,1.36,z+face*(sz*0.5+0.065)),Vector3(minf(sx*0.13,1.7),0.075,0.055),Color("f4ca7f"))
 
 func doorway_detail(x: float,z: float,side: int) -> void:
 	for edge in [-2.5,2.5]:
@@ -188,6 +192,8 @@ void fragment() {
 	float variation = fract(sin(dot(cell, vec2(12.9898,78.233))) * 43758.5453);
 	vec3 base = mix(vec3(0.23,0.28,0.34),vec3(0.38,0.43,0.49),variation*0.48);
 	float grout = smoothstep(0.003,0.012,min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y)));
+	float scratch = pow(max(0.0,sin(p.x*9.0+p.y*7.0+sin(p.y*2.1)*2.5)),48.0);
+	base += vec3(0.025,0.03,0.035)*scratch;
 	base = mix(base*0.68,base,grout);
 	// Stylized baked ceiling-light reflections, inexpensive on mobile.
 	vec2 q = fract((p + vec2(2.0,0.0))/vec2(8.0,10.0))-0.5;
@@ -214,6 +220,60 @@ func plant(x: float,z: float) -> void:
 		leaf.rotation = Vector3(sin(angle)*0.55,0,-cos(angle)*0.55)
 	sphere(self,Vector3(x,1.05,z),Vector3(0.27,0.70,0.26),Color("639a47"))
 
+func cylinder_prop(pos: Vector3, radius: float, height: float, color: Color) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	var key := "cylinder_%s_%s" % [radius,height]
+	if not mesh_cache.has(key):
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = radius
+		mesh.bottom_radius = radius
+		mesh.height = height
+		mesh.radial_segments = 12
+		mesh.rings = 1
+		mesh_cache[key] = mesh
+	part.mesh = mesh_cache[key]
+	part.material_override = mat(color)
+	add_child(part)
+	part.position = pos
+	return part
+
+func hospital_sign(pos: Vector3,text: String) -> void:
+	var sign := block(self,pos,Vector3(2.4,0.075,0.94),Color("243d58"))
+	sign.rotation.y = 0.0
+	var label := Label3D.new()
+	label.text = text
+	label.font_size = 48
+	label.pixel_size = 0.008
+	label.modulate = Color("e3efff")
+	label.outline_size = 2
+	label.rotation_degrees.x = -90.0
+	add_child(label)
+	label.position = pos+Vector3(0,0.053,0)
+
+func medicine_cart(x: float,z: float) -> void:
+	for dx in [-0.48,0.48]:
+		for dz in [-0.28,0.28]:
+			sphere(self,Vector3(x+dx,0.15,z+dz),Vector3(0.19,0.19,0.19),Color("293440"))
+	block(self,Vector3(x,0.62,z),Vector3(1.16,0.94,0.74),Color("8293a2"),true)
+	for y in [0.36,0.64,0.92]:
+		block(self,Vector3(x,y,z+0.38),Vector3(1.04,0.21,0.035),Color("c0cbd2"))
+		block(self,Vector3(x,y+0.025,z+0.42),Vector3(0.30,0.05,0.05),Color("425367"))
+	block(self,Vector3(x,1.14,z),Vector3(1.24,0.11,0.83),Color("b8c9d4"))
+	for n in range(3):
+		cylinder_prop(Vector3(x-0.38+n*0.21,1.29,z-0.13),0.075,0.22,Color("98c5d5") if n%2==0 else Color("d4e4df"))
+		cylinder_prop(Vector3(x-0.38+n*0.21,1.43,z-0.13),0.059,0.065,Color("e3e7e9"))
+	block(self,Vector3(x+0.37,1.25,z+0.15),Vector3(0.28,0.12,0.26),Color("306691"))
+
+func safety_props(side: int,z: float) -> void:
+	var x := float(side)*10.55
+	block(self,Vector3(x,0.42,z),Vector3(0.57,0.84,0.60),Color("c0a13d"),true)
+	block(self,Vector3(x,0.87,z),Vector3(0.65,0.15,0.67),Color("e4c455"))
+	block(self,Vector3(x,0.96,z),Vector3(0.25,0.035,0.28),Color("4d4938"))
+	var ext_x := float(side)*10.39
+	cylinder_prop(Vector3(ext_x,0.91,z+2.0),0.15,0.64,Color("ae292c"))
+	cylinder_prop(Vector3(ext_x,1.25,z+2.0),0.08,0.14,Color("262e37"))
+	block(self,Vector3(ext_x,1.33,z+2.0),Vector3(0.20,0.045,0.07),Color("222d36"))
+
 func build_hospital() -> void:
 	block(self,Vector3(0,-0.17,0),Vector3(48,0.3,100),Color("a9a49b"),true)
 	# One continuous shader-driven floor, no per-tile draw calls.
@@ -231,6 +291,9 @@ func build_hospital() -> void:
 			wall(side*17,z-10,14,0.45)
 			bed(side*15,z-5)
 			bed(side*20,z+5)
+			medicine_cart(side*21.8,z-4.6)
+			safety_props(side,z+7.0)
+			hospital_sign(Vector3(side*12.0,0.065,z+2.0),"WARD %02d" % int((z+60)/20))
 			spawn_points.append(Vector3(side*17,0,z+1))
 			block(self,Vector3(side*12,0.6,z+6),Vector3(0.9,1.2,1.1),Color("a6c7d5"),true)
 			doorway_detail(x,z+1.5,side)
