@@ -25,7 +25,7 @@ func setup_audio() -> void:
 	add_child(music)
 	music.volume_db = -32.0
 	pending_samples.assign(["click","pistol","hit","collect","reload","footstep","kill","heal","dash","rifle","shotgun","flame","shock","laser","rocket","upgrade","boss","win","lose","poison","spider","scorpion","beast","mutant","music"])
-	for key in ["pistol","rifle","shotgun","ak","smg","rocket","reload","footstep","footstep2","footstep3"]:
+	for key in ["pistol","rifle","shotgun","ak","smg","rocket","reload","sniper","footstep","footstep2","footstep3"]:
 		var path := "res://assets/audio/"+key+".wav"
 		if ResourceLoader.exists(path):
 			var stream := load(path) as AudioStream
@@ -190,7 +190,7 @@ func play(key: String, volume: float = -11.0) -> void:
 	var voice: AudioStreamPlayer = voices[voice_index%voices.size()]
 	voice_index += 1
 	voice.stream = samples[key]
-	voice.volume_db = volume
+	voice.volume_db = volume if not key.begins_with("concrete") else minf(volume,-27.0)
 	voice.pitch_scale = rng.randf_range(0.96,1.04)
 	voice.play()
 
