@@ -23,7 +23,6 @@ var look_move := Vector2.ZERO
 var fire_move := Vector2.ZERO
 var look_origin := Vector2.ZERO
 var fire_origin := Vector2.ZERO
-var camera_offset := Vector3.ZERO
 var pads: Dictionary = {}
 var knobs: Dictionary = {}
 var hud: Label
@@ -270,10 +269,8 @@ func _physics_process(dt: float) -> void:
 		facing = dir.normalized()
 	hero.rotation.y = atan2(-facing.x,-facing.z)
 	animate_legs(hero,dir.length()>0.05)
-	var view := fire_move if fire_id != -1 and fire_move.length()>0.15 else look_move
-	var desired_offset := Vector3(view.x,0,view.y)*8.0
-	camera_offset = camera_offset.lerp(desired_offset,minf(dt*6,1))
-	camera.position = camera.position.lerp(player.position+Vector3(0,35,12)+camera_offset,minf(dt*7,1))
+	# Fixed overhead camera: follows only player translation, never aim input.
+	camera.position = player.position + Vector3(0,35,12)
 	cooldown = maxf(0,cooldown-dt)
 	if reload_time>0:
 		reload_time -= dt
@@ -370,7 +367,7 @@ func build_ui() -> void:
 		elif item == "DASH": b.pressed.connect(func(): dash_time = 0.3 if dash_time<=0 else dash_time)
 		else: b.pressed.connect(reload)
 	make_pad(root,"MOVE",Vector2(0.0,1.0),Vector2(20,-205),Color("367b99"))
-	make_pad(root,"LOOK",Vector2(1.0,1.0),Vector2(-350,-205),Color("49758d"))
+	make_pad(root,"AIM",Vector2(1.0,1.0),Vector2(-350,-205),Color("49758d"))
 	make_pad(root,"FIRE",Vector2(1.0,1.0),Vector2(-172,-205),Color("bf5543"))
 	restart = Button.new()
 	root.add_child(restart)
@@ -440,9 +437,9 @@ func _input(event: InputEvent) -> void:
 			elif fire_id == -1 and pad_hit("FIRE",event.position):
 				fire_id = event.index
 				fire_move = pad_vector("FIRE",event.position)
-			elif look_id == -1 and pad_hit("LOOK",event.position):
+			elif look_id == -1 and pad_hit("AIM",event.position):
 				look_id = event.index
-				look_move = pad_vector("LOOK",event.position)
+				look_move = pad_vector("AIM",event.position)
 		else:
 			if event.index == touch_id:
 				touch_id = -1
@@ -455,11 +452,11 @@ func _input(event: InputEvent) -> void:
 			if event.index == look_id:
 				look_id = -1
 				look_move = Vector2.ZERO
-				reset_pad("LOOK")
+				reset_pad("AIM")
 	elif event is InputEventScreenDrag:
 		if event.index == touch_id: touch_move = pad_vector("MOVE",event.position)
 		elif event.index == fire_id: fire_move = pad_vector("FIRE",event.position)
-		elif event.index == look_id: look_move = pad_vector("LOOK",event.position)
+		elif event.index == look_id: look_move = pad_vector("AIM",event.position)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
