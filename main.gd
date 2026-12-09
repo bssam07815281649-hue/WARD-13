@@ -85,6 +85,8 @@ var scan_clock := 0.0
 var route_cursor := 0
 var dash_cooldown := 0.0
 var sound_clock := 0.0
+var footstep_clock := 0.0
+var navigation_dirty := false
 var slow_time := 0.0
 var arena_notice := ""
 var notice_time := 0.0
@@ -824,6 +826,13 @@ func _physics_process(dt: float) -> void:
 	dash_cooldown = maxf(0,dash_cooldown-dt)
 	player.velocity = dir * (11.0 if dash_time>0 else 6.2)*speed_mult
 	player.move_and_slide()
+	footstep_clock=maxf(0.0,footstep_clock-dt)
+	if player.get_real_velocity().length()>0.3 and footstep_clock<=0.0:
+		systems.play("footstep",-26.0)
+		footstep_clock=0.28
+	if navigation_dirty:
+		navigation_dirty=false
+		refresh_navigation()
 	# Twin stick aim: shortest-arc smoothing, independent of movement.
 	aim_yaw = lerp_angle(aim_yaw,target_yaw,1.0-exp(-32.0*dt))
 	facing = Vector3(-sin(aim_yaw),0,-cos(aim_yaw))
@@ -1298,6 +1307,7 @@ func start_stage(n: int) -> void:
 		for z in [-37,3,43]:
 			spawn_crate(Vector3(side*17,0,z))
 			spawn_breakable(Vector3(side*16,0,z-2),z==3)
+	refresh_navigation()
 
 func show_result(win: bool) -> void:
 	var box := make_overlay()
@@ -1365,13 +1375,14 @@ func hurt(amount: float) -> void:
 func shot_fx(from: Vector3,to: Vector3,tint: Color) -> void:
 	var length := from.distance_to(to)
 	if length<0.05: return
-	var beam := block(self,(from+to)*0.5,Vector3(0.065,0.065,length),tint)
+	var beam := block(self,(from+to)*0.5,Vector3(0.065,0.065,1.0),tint)
 	beam.material_override = luminous(tint)
 	beam.look_at(to)
+	beam.scale.z=length
 	effects.append([beam,0.075])
 
 func burst(pos: Vector3,tint: Color,count: int) -> void:
-	for n in range(count):
+	for n in range(mini(count,maxi(0,120-effects.size()))):
 		var p := sphere(self,pos,Vector3.ONE*rng.randf_range(0.10,0.23),tint)
 		p.material_override=luminous(tint)
 		var delta := Vector3(rng.randf_range(-1.0,1.0),rng.randf_range(0.1,0.8),rng.randf_range(-1.0,1.0))
@@ -1521,6 +1532,8 @@ func update_creatures(dt: float) -> void:
 		var speed := float(e.get_meta("speed"))
 		var boss := bool(e.get_meta("boss",false))
 		if ability<=0 and clear and distance<11.0:
+			var voice: String = ["spider","scorpion","spider","beast","beast","mutant"][kind]
+			systems.play(voice,-20.0)
 			match kind:
 				0,2:
 					e.set_meta("rush",0.40)
@@ -1542,6 +1555,13 @@ func update_creatures(dt: float) -> void:
 		e.set_meta("ability",ability)
 		var rush := maxf(0,float(e.get_meta("rush",0.0))-dt)
 		e.set_meta("rush",rush)
+		if kind in [3,4] and rush>0.0 and breakable_cover.size()>0:
+			break_cover_near(e.position,1.5)
+		if kind==1 and clear and distance<3.0 and distance>1.2:
+			d=-d*0.55
+		elif kind in [0,2] and walkable and distance>4.0 and distance<9.0 and rush<=0.0:
+			var flank := d.rotated(Vector3.UP,0.36 if e.get_instance_id()%2==0 else -0.36)
+			if systems.walk_clear(e.position,e.position+flank*1.7): d=flank
 		var knock: Vector3=e.get_meta("knock")
 		e.set_meta("knock",knock.move_toward(Vector3.ZERO,dt*15.0))
 		var move := (d+separation).limit_length()
@@ -1620,7 +1640,7 @@ func update_exploration(dt: float) -> void:
 	if explored.has(key): return
 	explored[key]=true
 	# Some wards are ambush rooms; others are quiet exploration.
-	if explored.size()%3!=1:
+	if explored.size()>1 and rng.randf()>0.38:
 		arena_notice="ROOM DISCOVERED"
 		notice_time=1.8
 		return
@@ -1693,7 +1713,6 @@ func spawn_breakable(pos: Vector3,glass: bool) -> void:
 			block(cover,Vector3(0,y,0),Vector3(size.x+0.03,0.1,size.z+0.03),Color("b29b72"))
 	var rect:=Rect2(Vector2(pos.x-size.x*0.5,pos.z-size.z*0.5),Vector2(size.x,size.z))
 	breakable_cover.append({"node":cover,"rect":rect,"glass":glass})
-	refresh_navigation()
 
 func refresh_navigation() -> void:
 	var all_rects: Array[Rect2]=obstacles.duplicate()
@@ -1715,4 +1734,4 @@ func break_cover_near(pos: Vector3,radius: float) -> void:
 		breakable_cover.remove_at(i)
 		changed=true
 		systems.play("hit")
-	if changed: refresh_navigation()
+	if changed: navigation_dirty=true
