@@ -136,3 +136,12 @@ func route(from: Vector3,to: Vector3) -> PackedVector3Array:
 	for p in grid.get_id_path(a,b):
 		result.append(Vector3(p.x,0,p.y))
 	return result
+
+func walk_clear(from: Vector3,to: Vector3) -> bool:
+	var delta := Vector2(to.x-from.x,to.z-from.z)
+	var steps := maxi(1,ceili(delta.length()/0.7))
+	for n in range(1,steps+1):
+		var p := Vector2(from.x,from.z)+delta*(float(n)/steps)
+		var cell := Vector2i(roundi(p.x),roundi(p.y))
+		if not grid.is_in_boundsv(cell) or grid.is_point_solid(cell): return false
+	return true
