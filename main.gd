@@ -15,7 +15,6 @@ var wave := 1
 var kills := 0
 var cooldown := 0.0
 var reload_time := 0.0
-var intermission := -1.0
 var touch_id := -1
 var touch_origin := Vector2.ZERO
 var touch_move := Vector2.ZERO
@@ -98,7 +97,6 @@ var exit_marker: Node3D
 var exit_label: Label3D
 var objective_label: Label
 var objective_clock := 0.0
-var current_zone_names: Array[String] = ["RECEPTION","PATIENT WARDS","INTENSIVE CARE","QUARANTINE","COMMAND WARD"]
 const SECTOR_NAMES = [["RECEPTION","PATIENT WARDS","INTENSIVE CARE","QUARANTINE","COMMAND WARD"],["ENTRY LAB","ANALYSIS","SPECIMENS","CONTAINMENT","CONTROL LAB"],["ACCESS","PUMP ROOM","DRAINAGE","TOXIC CHAMBER","MAIN PUMP"],["SECURITY","ARMORY","CELL BLOCK","BREACH","COMMAND"],["ACCESS","COOLING","POWER CELLS","REACTOR HALL","CORE"]]
 
 func mat(c: Color) -> StandardMaterial3D:
@@ -765,7 +763,7 @@ func valid_sector_spawn(wanted: Vector3,anchor: Vector3) -> Vector3:
 				return q
 	return anchor
 
-func spawn_wave() -> void:
+func spawn_sector() -> void:
 	sector_cleared=false
 	exit_marker.hide()
 	var z:=sector_center(wave)
@@ -822,7 +820,7 @@ func update_sector(dt: float) -> void:
 		objective_label.text="GO NORTH  /  %s  /  %dm" % ["NEXT AREA" if wave<5 else "EXTRACTION",roundi(player.position.distance_to(exit_marker.position))]
 		if wave<5 and player.position.z<sector_exit_z(wave)-2.0:
 			wave+=1
-			spawn_wave()
+			spawn_sector()
 		elif wave==5 and player.position.distance_to(exit_marker.position)<2.8:
 			finish(true)
 		return
@@ -992,7 +990,7 @@ func _physics_process(dt: float) -> void:
 	xp_bar.value = xp
 	if notice_time>0:
 		notice_time -= dt
-		message.text = arena_notice
+		if not sector_cleared: message.text = arena_notice
 	
 
 func animate_legs(v: Node3D, moving: bool) -> void:
@@ -1433,7 +1431,7 @@ func start_stage(n: int) -> void:
 	refresh_navigation()
 	loading_label.text="DEPLOYING CREATURES"
 	await get_tree().process_frame
-	spawn_wave()
+	spawn_sector()
 	await get_tree().process_frame
 	overlay.hide()
 	mode="run"
@@ -1705,8 +1703,8 @@ func update_creatures(dt: float) -> void:
 		if distance>2.5 and e.get_real_velocity().length()<0.20: stuck+=dt
 		else: stuck=maxf(0.0,stuck-dt*2.0)
 		if stuck>5.0:
-			var recovery:=valid_sector_spawn(Vector3(0,0,sector_center(wave)-4.0),Vector3(0,0,sector_center(wave)+5.0))
-			if recovery.distance_to(player.position)>3.0:
+			var recovery:=recover_enemy_position(e.position)
+			if recovery.distance_to(e.position)>0.5:
 				e.position=recovery
 				e.set_meta("next_route",0.0)
 				stuck=0.0
@@ -1847,3 +1845,21 @@ func break_cover_near(pos: Vector3,radius: float) -> void:
 		changed=true
 		systems.play("hit")
 	if changed: navigation_dirty=true
+
+func recover_enemy_position(old_pos: Vector3) -> Vector3:
+	var z:=sector_center(wave)
+	var best:=old_pos
+	var best_distance:=INF
+	for dz in [-6,0,6]:
+		for x in [-7,0,7]:
+			var candidate:=Vector3(x,0,z+dz)
+			var distance:=candidate.distance_to(player.position)
+			if distance<4.0 or distance>=best_distance: continue
+			var cell: Vector2i=systems.nearest_cell(candidate)
+			if systems.grid.is_point_solid(cell): continue
+			var p:=Vector3(cell.x,0,cell.y)
+			if p.distance_to(player.position)<3.5: continue
+			if systems.route(p,player.position).is_empty(): continue
+			best=p
+			best_distance=distance
+	return best
