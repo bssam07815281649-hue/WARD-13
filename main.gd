@@ -20,11 +20,8 @@ var touch_id := -1
 var touch_origin := Vector2.ZERO
 var touch_move := Vector2.ZERO
 var look_id := -1
-var fire_id := -1
 var look_move := Vector2.ZERO
-var fire_move := Vector2.ZERO
 var look_origin := Vector2.ZERO
-var fire_origin := Vector2.ZERO
 var pads: Dictionary = {}
 var action_buttons: Array[Button] = []
 var interface_root: Control
@@ -40,7 +37,6 @@ var ended := false
 var facing := Vector3(0,0,-1)
 var aim_yaw := 0.0
 var target_yaw := 0.0
-var fire_queued := false
 var aim_assist_angle := 0.16
 var spawn_points: Array[Vector3] = []
 var effects: Array = []
@@ -629,30 +625,39 @@ func clear_line(a: Vector3,b: Vector3) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(a+Vector3.UP,b+Vector3.UP,1)
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
-func assisted_direction() -> Vector3:
+# Auto fire only when the manually aimed direction meets a visible enemy.
+func enemy_hit(direction: Vector3) -> Dictionary:
+	var origin := player.position+Vector3.UP
+	var query := PhysicsRayQueryParameters3D.create(origin,origin+direction*16.0,3)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty(): return {}
+	if not enemies.has(hit["collider"]): return {}
+	return hit
+
+func auto_fire_target() -> Dictionary:
+	var direct := enemy_hit(facing)
+	if not direct.is_empty():
+		return {"direction":facing,"hit":direct}
 	var best := aim_assist_angle
-	var result := facing
+	var result := {}
 	for enemy in enemies:
 		var delta := enemy.position-player.position
-		if delta.length() > 16.0 or delta.length() < 0.01: continue
+		if delta.length()>16.0 or delta.length()<0.01: continue
 		var direction := delta.normalized()
 		var angle := facing.angle_to(direction)
-		if angle < best and clear_line(player.position,enemy.position):
-			best = angle
-			result = direction
+		if angle>=best: continue
+		var hit := enemy_hit(direction)
+		if hit.is_empty(): continue
+		best = angle
+		result = {"direction":direction,"hit":hit}
 	return result
 
-func fire_at() -> void:
-	var shot_direction := assisted_direction()
+func fire_at(shot_direction: Vector3, hit: Dictionary) -> void:
 	ammo -= 1
 	cooldown = 0.16
 	var origin := player.position+Vector3.UP
 	var from := origin+shot_direction*0.72
-	var to := origin+shot_direction*16.0
-	var query := PhysicsRayQueryParameters3D.create(origin,to,3)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if not hit.is_empty():
-		to = hit["position"]
+	var to: Vector3 = hit["position"]
 	var length := from.distance_to(to)
 	if length>0.05:
 		var beam := block(self,(from+to)/2,Vector3(0.065,0.065,length),Color("ffdb52"))
@@ -690,12 +695,10 @@ func _physics_process(dt: float) -> void:
 	dash_time = maxf(0,dash_time-dt)
 	player.velocity = dir * (11.0 if dash_time>0 else 6.2)
 	player.move_and_slide()
-	var firing := fire_id != -1 or fire_queued or Input.is_physical_key_pressed(KEY_F)
 	# Twin stick aim: shortest-arc smoothing, independent of movement.
 	aim_yaw = lerp_angle(aim_yaw,target_yaw,1.0-exp(-32.0*dt))
 	facing = Vector3(-sin(aim_yaw),0,-cos(aim_yaw))
-	var shown_direction := assisted_direction() if firing else facing
-	hero.rotation.y = atan2(-shown_direction.x,-shown_direction.z)
+	hero.rotation.y = aim_yaw
 	animate_legs(hero,dir.length()>0.05)
 	# Fixed overhead camera: follows only player translation, never aim input.
 	camera.position = player.position + Vector3(0,35,17.07)
@@ -717,8 +720,10 @@ func _physics_process(dt: float) -> void:
 		visual.rotation.y = atan2(-d.x,-d.z)
 		animate_legs(visual,distance>1.1)
 		if distance<1.45: hp -= dt*9.0
-	if firing and cooldown<=0 and reload_time<=0 and ammo>0: fire_at()
-	fire_queued = false
+	if hp>0 and cooldown<=0 and reload_time<=0 and ammo>0:
+		var shot := auto_fire_target()
+		if not shot.is_empty():
+			fire_at(shot["direction"],shot["hit"])
 	for i in range(effects.size()-1,-1,-1):
 		effects[i][1] -= dt
 		if effects[i][1]<=0:
@@ -852,8 +857,7 @@ func build_ui() -> void:
 		else: b.pressed.connect(reload)
 	make_pad(root,"MOVE",Vector2(0.0,1.0),Vector2(28,-205),Color("367b99"))
 	pads["MOVE"].hide()
-	make_pad(root,"FIRE",Vector2(1.0,1.0),Vector2(-182,-205),Color("bf5543"))
-	make_pad(root,"AIM",Vector2(1.0,1.0),Vector2(-182,-390),Color("49758d"))
+	make_pad(root,"AIM",Vector2(1.0,1.0),Vector2(-182,-205),Color("49758d"))
 	pads["AIM"].hide()
 	restart = Button.new()
 	root.add_child(restart)
@@ -877,11 +881,11 @@ func make_pad(root: Control, title: String, anchor: Vector2, offset: Vector2, co
 	panel.offset_bottom = offset.y+150
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color("9e3329d9") if title == "FIRE" else Color("233f5a85")
+	style.bg_color = Color("233f5a85")
 	style.set_corner_radius_all(75)
 	style.set_border_width_all(4)
-	style.border_color = Color("ff9868") if title == "FIRE" else Color("bdcdd9b5")
-	style.shadow_color = Color("ef573a85") if title == "FIRE" else Color("12223755")
+	style.border_color = Color("bdcdd9b5")
+	style.shadow_color = Color("12223755")
 	style.shadow_size = 9
 	panel.add_theme_stylebox_override("panel",style)
 	var knob := Panel.new()
@@ -890,10 +894,10 @@ func make_pad(root: Control, title: String, anchor: Vector2, offset: Vector2, co
 	knob.position = Vector2(46,46)
 	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ks := StyleBoxFlat.new()
-	ks.bg_color = Color("f07747") if title == "FIRE" else Color("506e8a")
+	ks.bg_color = Color("506e8a")
 	ks.set_corner_radius_all(29)
 	ks.set_border_width_all(2)
-	ks.border_color = Color("ffc19c") if title == "FIRE" else Color("92afc5")
+	ks.border_color = Color("92afc5")
 	knob.add_theme_stylebox_override("panel",ks)
 	var label := Label.new()
 	panel.add_child(label)
@@ -908,9 +912,6 @@ func make_pad(root: Control, title: String, anchor: Vector2, offset: Vector2, co
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pads[title] = panel
 	knobs[title] = knob
-
-func pad_hit(title: String, point: Vector2) -> bool:
-	return pads[title].get_global_rect().has_point(point)
 
 func move_vector(point: Vector2) -> Vector2:
 	var v := ((point-touch_origin)/80.0).limit_length()
@@ -938,28 +939,18 @@ func _input(event: InputEvent) -> void:
 				var panel: Panel = pads["MOVE"]
 				panel.global_position = event.position-Vector2(75,75)
 				panel.show()
-			elif event.position.x >= half:
-				if fire_id == -1 and pad_hit("FIRE",event.position):
-					fire_id = event.index
-					fire_queued = true
-					fire_origin = event.position
-					knobs["FIRE"].modulate = Color("ffb16b")
-				elif look_id == -1:
-					look_id = event.index
-					look_origin = event.position
-					var aim_pad: Panel = pads["AIM"]
-					aim_pad.global_position = event.position-Vector2(75,75)
-					aim_pad.show()
+			elif event.position.x >= half and look_id == -1:
+				look_id = event.index
+				look_origin = event.position
+				var aim_pad: Panel = pads["AIM"]
+				aim_pad.global_position = event.position-Vector2(75,75)
+				aim_pad.show()
 		else:
 			if event.index == touch_id:
 				touch_id = -1
 				touch_move = Vector2.ZERO
 				knobs["MOVE"].position = Vector2(46,46)
 				pads["MOVE"].hide()
-			if event.index == fire_id:
-				fire_id = -1
-				knobs["FIRE"].position = Vector2(46,46)
-				knobs["FIRE"].modulate = Color.WHITE
 			if event.index == look_id:
 				look_id = -1
 				knobs["AIM"].position = Vector2(46,46)
@@ -967,8 +958,6 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		if event.index == touch_id:
 			touch_move = move_vector(event.position)
-		elif event.index == fire_id:
-			circular_aim(event.position,fire_origin,"FIRE")
 		elif event.index == look_id:
 			circular_aim(event.position,look_origin,"AIM")
 
