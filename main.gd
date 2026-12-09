@@ -17,6 +17,15 @@ var intermission := -1.0
 var touch_id := -1
 var touch_origin := Vector2.ZERO
 var touch_move := Vector2.ZERO
+var look_id := -1
+var fire_id := -1
+var look_move := Vector2.ZERO
+var fire_move := Vector2.ZERO
+var look_origin := Vector2.ZERO
+var fire_origin := Vector2.ZERO
+var camera_offset := Vector3.ZERO
+var pads: Dictionary = {}
+var knobs: Dictionary = {}
 var hud: Label
 var message: Label
 var stick: Control
@@ -96,8 +105,8 @@ func _ready() -> void:
 	spawn_wave()
 
 func wall(x: float, z: float, sx: float, sz: float) -> void:
-	block(self,Vector3(x,0.85,z),Vector3(sx,1.7,sz),Color("f1f3f5"),true)
-	block(self,Vector3(x,0.28,z),Vector3(sx+0.02,0.32,sz+0.02),Color("6aacc2"))
+	block(self,Vector3(x,0.85,z),Vector3(sx,1.7,sz),Color("527c8e"),true)
+	block(self,Vector3(x,0.28,z),Vector3(sx+0.02,0.32,sz+0.02),Color("285565"))
 
 func bed(x: float,z: float) -> void:
 	block(self,Vector3(x,0.35,z),Vector3(1.25,0.7,2.4),Color("d4dbe0"),true)
@@ -108,7 +117,7 @@ func bed(x: float,z: float) -> void:
 	block(self,Vector3(x+1.0,1.27,z-0.8),Vector3(0.55,0.35,0.35),Color("304c55"))
 
 func build_hospital() -> void:
-	block(self,Vector3(0,-0.17,0),Vector3(48,0.3,100),Color("cbd3da"),true)
+	block(self,Vector3(0,-0.17,0),Vector3(48,0.3,100),Color("a9a49b"),true)
 	# Large interconnected wards and central corridor; tile grid is batched into one mesh.
 	var tiles := MultiMeshInstance3D.new()
 	var mm := MultiMesh.new()
@@ -122,7 +131,7 @@ func build_hospital() -> void:
 	for x in range(24):
 		for z in range(50):
 			mm.set_instance_transform(idx,Transform3D(Basis.IDENTITY,Vector3(-23+x*2,0.015,-49+z*2)))
-			mm.set_instance_color(idx,Color("e0e5e9") if (x+z)%4 else Color("cfd9e0"))
+			mm.set_instance_color(idx,Color("eee4d2") if (x+z)%4 else Color("d8cbb5"))
 			idx += 1
 	var tm := StandardMaterial3D.new()
 	tm.vertex_color_use_as_albedo = true
@@ -216,18 +225,27 @@ func clear_line(a: Vector3,b: Vector3) -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 func fire_at(target: CharacterBody3D) -> void:
-	var direction := (target.position-player.position).normalized()
+	var direction := facing
+	if target != null:
+		direction = (target.position-player.position).normalized()
 	facing = direction
 	hero.rotation.y = atan2(-direction.x,-direction.z)
 	ammo -= 1
 	cooldown = 0.16
 	var from := player.position+Vector3(0,1,-0.1)+direction*1.0
-	var to := target.position+Vector3.UP
+	var to := from + direction*13.0
+	if target != null:
+		to = target.position+Vector3.UP
+	else:
+		var q := PhysicsRayQueryParameters3D.create(from,to,1)
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if not hit.is_empty(): to = hit["position"]
 	var beam := block(self,(from+to)/2,Vector3(0.06,0.06,from.distance_to(to)),Color("ffdb52"))
 	beam.look_at(to)
 	effects.append([beam,0.075])
 	var flash := sphere(self,from,Vector3(0.45,0.45,0.45),Color("fff0a0"))
 	effects.append([flash,0.07])
+	if target == null: return
 	var health: float = target.get_meta("hp")-30.0
 	target.set_meta("hp",health)
 	if health <= 0:
@@ -244,12 +262,18 @@ func _physics_process(dt: float) -> void:
 	dash_time = maxf(0,dash_time-dt)
 	player.velocity = dir * (11.0 if dash_time>0 else 6.2)
 	player.move_and_slide()
-	if dir.length()>0.05:
+	var firing := fire_id != -1 or Input.is_physical_key_pressed(KEY_F)
+	var aim := fire_move if fire_id != -1 and fire_move.length()>0.15 else look_move
+	if aim.length()>0.15:
+		facing = Vector3(aim.x,0,aim.y).normalized()
+	elif dir.length()>0.05 and not firing:
 		facing = dir.normalized()
-		hero.rotation.y = atan2(-dir.x,-dir.z)
-		animate_legs(hero, true)
-	else: animate_legs(hero,false)
-	camera.position = camera.position.lerp(player.position+Vector3(0,35,12),minf(dt*7,1))
+	hero.rotation.y = atan2(-facing.x,-facing.z)
+	animate_legs(hero,dir.length()>0.05)
+	var view := fire_move if fire_id != -1 and fire_move.length()>0.15 else look_move
+	var desired_offset := Vector3(view.x,0,view.y)*8.0
+	camera_offset = camera_offset.lerp(desired_offset,minf(dt*6,1))
+	camera.position = camera.position.lerp(player.position+Vector3(0,35,12)+camera_offset,minf(dt*7,1))
 	cooldown = maxf(0,cooldown-dt)
 	if reload_time>0:
 		reload_time -= dt
@@ -270,10 +294,10 @@ func _physics_process(dt: float) -> void:
 		visual.rotation.y = atan2(-d.x,-d.z)
 		animate_legs(visual,distance>1.1)
 		if distance<1.45: hp -= dt*9.0
-		if distance<nearest and clear_line(player.position,e.position):
+		if distance<nearest and (aim.length()<=0.15 or facing.dot(-d)>0.94) and clear_line(player.position,e.position):
 			nearest = distance
 			target = e
-	if target != null and cooldown<=0 and reload_time<=0 and ammo>0: fire_at(target)
+	if firing and cooldown<=0 and reload_time<=0 and ammo>0: fire_at(target)
 	for i in range(effects.size()-1,-1,-1):
 		effects[i][1] -= dt
 		if effects[i][1]<=0:
@@ -333,9 +357,9 @@ func build_ui() -> void:
 	root.add_child(controls)
 	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	controls.offset_left = -400
-	controls.offset_top = -110
+	controls.offset_top = -290
 	controls.offset_right = -18
-	controls.offset_bottom = -18
+	controls.offset_bottom = -210
 	for item in ["HEAL","DASH","RELOAD"]:
 		var b := Button.new()
 		b.text = item
@@ -345,14 +369,9 @@ func build_ui() -> void:
 		if item == "HEAL": b.pressed.connect(heal)
 		elif item == "DASH": b.pressed.connect(func(): dash_time = 0.3 if dash_time<=0 else dash_time)
 		else: b.pressed.connect(reload)
-	var tip := Label.new()
-	root.add_child(tip)
-	tip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	tip.offset_top = -90
-	tip.offset_left = 22
-	tip.text = "DRAG TO MOVE\nAUTO FIRE"
-	tip.add_theme_font_size_override("font_size",22)
-	tip.add_theme_color_override("font_color",Color("243c4e"))
+	make_pad(root,"MOVE",Vector2(0.0,1.0),Vector2(20,-205),Color("367b99"))
+	make_pad(root,"LOOK",Vector2(1.0,1.0),Vector2(-350,-205),Color("49758d"))
+	make_pad(root,"FIRE",Vector2(1.0,1.0),Vector2(-172,-205),Color("bf5543"))
 	restart = Button.new()
 	root.add_child(restart)
 	restart.text = "PLAY AGAIN"
@@ -361,17 +380,89 @@ func build_ui() -> void:
 	restart.pressed.connect(func(): get_tree().reload_current_scene())
 	restart.hide()
 
-func _unhandled_input(event: InputEvent) -> void:
+func make_pad(root: Control, title: String, anchor: Vector2, offset: Vector2, color: Color) -> void:
+	var panel := Panel.new()
+	root.add_child(panel)
+	panel.anchor_left = anchor.x
+	panel.anchor_right = anchor.x
+	panel.anchor_top = anchor.y
+	panel.anchor_bottom = anchor.y
+	panel.offset_left = offset.x
+	panel.offset_top = offset.y
+	panel.offset_right = offset.x+150
+	panel.offset_bottom = offset.y+150
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(color,0.45)
+	style.set_corner_radius_all(75)
+	style.set_border_width_all(3)
+	style.border_color = Color(color,0.9)
+	panel.add_theme_stylebox_override("panel",style)
+	var knob := Panel.new()
+	panel.add_child(knob)
+	knob.size = Vector2(58,58)
+	knob.position = Vector2(46,46)
+	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ks := StyleBoxFlat.new()
+	ks.bg_color = Color(color,0.85)
+	ks.set_corner_radius_all(29)
+	knob.add_theme_stylebox_override("panel",ks)
+	var label := Label.new()
+	panel.add_child(label)
+	label.text = title
+	label.position = Vector2(0,112)
+	label.size = Vector2(150,30)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size",20)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pads[title] = panel
+	knobs[title] = knob
+
+func pad_hit(title: String, point: Vector2) -> bool:
+	return pads[title].get_global_rect().has_point(point)
+
+func pad_vector(title: String, point: Vector2) -> Vector2:
+	var center: Vector2 = pads[title].get_global_rect().get_center()
+	var v := ((point-center)/60.0).limit_length()
+	knobs[title].position = Vector2(46,46)+v*43.0
+	return v
+
+func reset_pad(title: String) -> void:
+	knobs[title].position = Vector2(46,46)
+
+func _input(event: InputEvent) -> void:
+	if ended or pads.is_empty(): return
 	if event is InputEventScreenTouch:
-		if event.pressed and touch_id == -1:
-			touch_id = event.index
-			touch_origin = event.position
-		elif not event.pressed and event.index == touch_id:
-			touch_id = -1
-			touch_move = Vector2.ZERO
-	elif event is InputEventScreenDrag and event.index == touch_id:
-		touch_move = ((event.position-touch_origin)/75.0).limit_length()
-	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.pressed:
+			if touch_id == -1 and pad_hit("MOVE",event.position):
+				touch_id = event.index
+				touch_move = pad_vector("MOVE",event.position)
+			elif fire_id == -1 and pad_hit("FIRE",event.position):
+				fire_id = event.index
+				fire_move = pad_vector("FIRE",event.position)
+			elif look_id == -1 and pad_hit("LOOK",event.position):
+				look_id = event.index
+				look_move = pad_vector("LOOK",event.position)
+		else:
+			if event.index == touch_id:
+				touch_id = -1
+				touch_move = Vector2.ZERO
+				reset_pad("MOVE")
+			if event.index == fire_id:
+				fire_id = -1
+				fire_move = Vector2.ZERO
+				reset_pad("FIRE")
+			if event.index == look_id:
+				look_id = -1
+				look_move = Vector2.ZERO
+				reset_pad("LOOK")
+	elif event is InputEventScreenDrag:
+		if event.index == touch_id: touch_move = pad_vector("MOVE",event.position)
+		elif event.index == fire_id: fire_move = pad_vector("FIRE",event.position)
+		elif event.index == look_id: look_move = pad_vector("LOOK",event.position)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_R: reload()
 		if event.physical_keycode == KEY_H: heal()
 		if event.physical_keycode == KEY_SPACE: dash_time = 0.3
