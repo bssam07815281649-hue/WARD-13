@@ -11,6 +11,7 @@ var rng := RandomNumberGenerator.new()
 var muted := false
 var pending_samples: Array[String] = []
 var audio_ready := false
+var generating_audio := false
 
 func setup_audio() -> void:
 	rng.randomize()
@@ -30,13 +31,16 @@ func _process(_delta: float) -> void:
 	if not audio_ready or pending_samples.is_empty():
 		set_process(false)
 		return
+	if generating_audio: return
+	generating_audio = true
 	var key: String = pending_samples.pop_front()
-	var sample: AudioStreamWAV = make_sample(key)
+	var sample: AudioStreamWAV = await make_sample(key)
 	if key == "music":
 		music.stream = sample
 		if not muted: music.play()
 	else:
 		samples[key] = sample
+	generating_audio = false
 
 # Layered SFX: transient, filtered noise, mechanical action, body and short room tail.
 # Original synthesized audio; intentionally no network downloads or licensed samples.
@@ -144,11 +148,13 @@ func make_sample(key: String) -> AudioStreamWAV:
 			if echo_a>=0: sample+=signal[echo_a]*0.13
 			if echo_b>=0: sample+=signal[echo_b]*0.06
 		signal[i]=clampf(sample*attack*end_fade,-1.2,1.2)
+		if i>0 and i%4096==0: await get_tree().process_frame
 	var data := PackedByteArray()
 	data.resize(count*2)
 	for i in range(count):
 		var sample:=tanh(signal[i]*1.5)*0.88
 		data.encode_s16(i*2,int(sample*32767.0))
+		if i>0 and i%8192==0: await get_tree().process_frame
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = rate
