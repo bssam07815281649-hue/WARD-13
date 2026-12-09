@@ -36,7 +36,9 @@ var dash_time := 0.0
 var ended := false
 var facing := Vector3(0,0,-1)
 var aim_yaw := 0.0
-var look_sensitivity := 0.009
+var look_sensitivity := 0.0055
+var aim_assist_angle := 0.40
+var aim_marker: MeshInstance3D
 var spawn_points: Array[Vector3] = []
 var effects: Array = []
 
@@ -105,6 +107,7 @@ func _ready() -> void:
 	camera.position = player.position + Vector3(0,35,17.07)
 	camera.rotation_degrees = Vector3(-64,0,0)
 	build_ui()
+	aim_marker = block(self,Vector3.ZERO,Vector3(0.045,0.025,5.0),Color("e0b34b"))
 	spawn_wave()
 
 func wall(x: float, z: float, sx: float, sz: float) -> void:
@@ -248,12 +251,26 @@ func clear_line(a: Vector3,b: Vector3) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(a+Vector3.UP,b+Vector3.UP,1)
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
+func assisted_direction() -> Vector3:
+	var best := aim_assist_angle
+	var result := facing
+	for enemy in enemies:
+		var delta := enemy.position-player.position
+		if delta.length() > 16.0 or delta.length() < 0.01: continue
+		var direction := delta.normalized()
+		var angle := facing.angle_to(direction)
+		if angle < best and clear_line(player.position,enemy.position):
+			best = angle
+			result = direction
+	return result
+
 func fire_at() -> void:
+	var shot_direction := assisted_direction()
 	ammo -= 1
 	cooldown = 0.16
 	var origin := player.position+Vector3.UP
-	var from := origin+facing*0.72
-	var to := origin+facing*16.0
+	var from := origin+shot_direction*0.72
+	var to := origin+shot_direction*16.0
 	var query := PhysicsRayQueryParameters3D.create(origin,to,3)
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
@@ -287,7 +304,10 @@ func _physics_process(dt: float) -> void:
 	var firing := fire_id != -1 or Input.is_physical_key_pressed(KEY_F)
 	# Relative swipe aiming, independent of walking.
 	facing = Vector3(-sin(aim_yaw),0,-cos(aim_yaw))
-	hero.rotation.y = aim_yaw
+	var shown_direction := assisted_direction() if firing else facing
+	hero.rotation.y = atan2(-shown_direction.x,-shown_direction.z)
+	aim_marker.position = player.position+Vector3(0,0.065,0)+shown_direction*3.6
+	aim_marker.rotation.y = hero.rotation.y
 	animate_legs(hero,dir.length()>0.05)
 	# Fixed overhead camera: follows only player translation, never aim input.
 	camera.position = player.position + Vector3(0,35,17.07)
@@ -446,7 +466,10 @@ func move_vector(point: Vector2) -> Vector2:
 	return v
 
 func rotate_aim(relative: Vector2) -> void:
-	aim_yaw = wrapf(aim_yaw-relative.x*look_sensitivity,-PI,PI)
+	var speed := look_sensitivity
+	if relative.length() > 20.0: speed *= 1.65
+	if assisted_direction().dot(facing) < 0.999: speed *= 0.72
+	aim_yaw = wrapf(aim_yaw-relative.x*speed,-PI,PI)
 
 func _input(event: InputEvent) -> void:
 	if ended or pads.is_empty(): return
