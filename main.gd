@@ -99,6 +99,11 @@ var menu_animation: AnimationPlayer
 var menu_phase := 0.0
 var shooting_pose := 0.0
 var menu_camera_active := false
+var menu_lights: Array[OmniLight3D] = []
+var menu_scan: MeshInstance3D
+var menu_dust: MultiMeshInstance3D
+var menu_dust_positions: Array[Vector3] = []
+var step_distance := 0.0
 var sector_gates: Dictionary = {}
 var sector_cleared := false
 var exit_marker: Node3D
@@ -177,7 +182,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 24.0
+	camera.size = 21.5
 	camera.current = true
 	camera.position = player.position + Vector3(0,35,17.07)
 	camera.rotation_degrees = Vector3(-64,0,0)
@@ -950,10 +955,13 @@ func _physics_process(dt: float) -> void:
 	dash_cooldown = maxf(0,dash_cooldown-dt)
 	player.velocity = dir * (11.0 if dash_time>0 else 6.2)*speed_mult
 	player.move_and_slide()
-	footstep_clock=maxf(0.0,footstep_clock-dt)
-	if player.get_real_velocity().length()>0.3 and footstep_clock<=0.0:
-		systems.play("footstep",-27.0)
-		footstep_clock=0.34
+	var travel_speed:=player.get_real_velocity().length()
+	if travel_speed>0.4:
+		step_distance+=travel_speed*dt
+		if step_distance>=1.7:
+			step_distance=fmod(step_distance,1.7)
+			systems.play("footstep",-28.0)
+	else: step_distance=0.0
 	if navigation_dirty:
 		navigation_dirty=false
 		refresh_navigation()
@@ -963,7 +971,7 @@ func _physics_process(dt: float) -> void:
 	hero.rotation.y = aim_yaw
 	shooting_pose=maxf(0.0,shooting_pose-dt)
 	animate_legs(hero,dir.length()>0.05)
-	update_hero_animation(dir.length()>0.05)
+	update_hero_animation(travel_speed>0.4)
 	# Fixed overhead camera: follows only player translation, never aim input.
 	camera.position = player.position + Vector3(0,35,17.07)
 	cooldown = maxf(0,cooldown-dt)
@@ -1343,6 +1351,8 @@ func menu_button(box: VBoxContainer, value: String, action: Callable, color: Col
 	b.add_theme_font_size_override("font_size",25)
 	b.add_theme_stylebox_override("normal",ui_style(Color("20364c"),color,16))
 	b.add_theme_stylebox_override("pressed",ui_style(color.darkened(0.60),color,16))
+	b.add_theme_stylebox_override("hover",ui_style(Color("2d4d65"),color.lightened(0.18),16))
+	b.add_theme_color_override("font_color",Color("f0f6fb"))
 	b.add_theme_stylebox_override("disabled",ui_style(Color("1b2532"),Color("394b59"),16))
 	b.pressed.connect(action)
 	b.pressed.connect(func(): systems.play("click",-20.0))
@@ -1354,15 +1364,17 @@ func show_menu() -> void:
 	prepare_menu_scene()
 	var box:=make_overlay()
 	var backdrop: ColorRect=overlay.get_child(0)
-	backdrop.color=Color("08152345")
+	backdrop.color=Color("08152322")
 	var margin: MarginContainer=overlay.get_child(1)
 	margin.add_theme_constant_override("margin_top",40)
 	box.add_theme_constant_override("separation",12)
 	menu_label(box,"W A R D   /   1 3",24,Color("71d7ff"))
 	menu_label(box,"CONTAINMENT",52,Color("f4f8ff"))
 	menu_label(box,"OPERATION  /  NIGHTFALL",20,Color("e5b975"))
+	var rule:=HSeparator.new()
+	box.add_child(rule)
 	var space:=Control.new()
-	space.custom_minimum_size.y=490
+	space.custom_minimum_size.y=460
 	space.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	box.add_child(space)
 	var title:=menu_label(box,"OPERATIVE  •  "+str(WEAPONS[int(profile["equipped"])]["name"]),25,Color("e9c77b"))
@@ -1446,10 +1458,11 @@ func start_stage(n: int) -> void:
 	if is_instance_valid(menu_model): menu_model.hide()
 	if is_instance_valid(menu_set): menu_set.hide()
 	player.show()
-	camera.size=24.0
+	camera.size=21.5
 	camera.rotation_degrees=Vector3(-64,0,0)
 	camera.position=player.position+Vector3(0,35,17.07)
-	if light!=null: light.light_energy=0.72
+	if light!=null: light.light_energy=0.86
+	for lamp in menu_lights: lamp.hide()
 	equipped=clampi(int(profile["equipped"]),0,WEAPONS.size()-1)
 	if int(WEAPONS[equipped]["unlock"])>int(profile["unlocked"]): equipped=0
 	ammo=mag_size()
@@ -1949,8 +1962,15 @@ func load_soldier(parent: Node3D, slot: int) -> Node3D:
 	var model:=scene.instantiate() as Node3D
 	if model==null: return null
 	parent.add_child(model)
-	model.scale=Vector3.ONE*1.02
 	model.rotation.y=PI
+	var boxes: Array[AABB]=[]
+	collect_model_bounds(model,model,boxes)
+	var height:=1.9
+	if not boxes.is_empty():
+		var bounds: AABB=boxes[0]
+		for n in range(1,boxes.size()): bounds=bounds.merge(boxes[n])
+		height=maxf(0.3,bounds.size.y)
+	model.scale=Vector3.ONE*clampf(2.35/height,0.15,3.0)
 	select_model_weapon(model,slot)
 	return model
 
@@ -1964,7 +1984,8 @@ func install_hero_model() -> void:
 
 func update_hero_animation(moving: bool) -> void:
 	if hero_animation==null: return
-	var name_str: String="Run_Shoot" if moving and shooting_pose>0.0 else ("Run_Gun" if moving else ("Idle_Shoot" if shooting_pose>0.0 else "Idle"))
+	var name_str: String="Run_Shoot" if moving and shooting_pose>0.0 else ("Run_Gun" if moving else "Idle_Shoot")
+	if reload_time>0.0: name_str="Run_Gun" if moving else "Idle"
 	play_model_animation(hero_animation,name_str)
 
 func prepare_menu_scene() -> void:
@@ -1979,17 +2000,27 @@ func prepare_menu_scene() -> void:
 	if is_instance_valid(menu_model):
 		menu_model.show()
 		select_model_weapon(menu_model,int(profile["equipped"]))
-	camera.size=5.8
-	camera.position=Vector3(0,2.4,41.4)
-	camera.look_at(Vector3(0,1.05,36))
+	camera.size=4.7
+	camera.position=Vector3(0,2.65,41.4)
+	camera.look_at(Vector3(0,1.06,36))
+	for lamp in menu_lights: lamp.show()
 	if light!=null: light.light_energy=1.12
 
 func _process(delta: float) -> void:
-	if mode=="menu" and menu_camera_active and is_instance_valid(menu_model):
+	if mode=="menu" and menu_camera_active:
 		menu_phase+=delta
-		menu_model.rotation.y=sin(menu_phase*0.42)*0.34
-		camera.position.x=sin(menu_phase*0.28)*0.18
-		camera.look_at(Vector3(0,1.05,36))
+		if is_instance_valid(menu_model): menu_model.rotation.y=PI+sin(menu_phase*0.48)*0.48
+		camera.position.x=sin(menu_phase*0.30)*0.48
+		camera.look_at(Vector3(0,1.06,36))
+		if is_instance_valid(menu_scan): menu_scan.position.y=0.3+fmod(menu_phase*0.55,2.8)
+		for n in range(menu_lights.size()):
+			menu_lights[n].light_energy=0.65+0.24*sin(menu_phase*1.6+float(n)*PI)
+		if is_instance_valid(menu_dust):
+			for n in range(menu_dust_positions.size()):
+				var p: Vector3=menu_dust_positions[n]
+				p.y=fmod(p.y+menu_phase*0.18,3.2)
+				p.x+=sin(menu_phase*0.7+float(n))*0.12
+				menu_dust.multimesh.set_instance_transform(n,Transform3D(Basis.IDENTITY,p))
 
 func build_menu_set() -> void:
 	if is_instance_valid(menu_set):
@@ -2001,6 +2032,12 @@ func build_menu_set() -> void:
 	menu_set.position=Vector3(0,0,36)
 	var base:=block(menu_set,Vector3(0,-0.13,0),Vector3(9.0,0.25,8.0),Color("243b50"))
 	var backdrop:=block(menu_set,Vector3(0,2.0,-2.7),Vector3(9.0,4.3,0.24),Color("142636"))
+	for n in range(-4,5):
+		block(menu_set,Vector3(n*0.95,2.0,-2.52),Vector3(0.05,4.0,0.07),Color("263f53"))
+	for y in [0.35,1.1,1.85,2.6,3.35]:
+		block(menu_set,Vector3(0,y,-2.5),Vector3(8.5,0.04,0.07),Color("263f53"))
+	menu_scan=block(menu_set,Vector3(0,0.4,-2.4),Vector3(5.0,0.025,0.035),Color("2c8cac"))
+	menu_scan.material_override=luminous(Color("2c8cac"))
 	for side in [-1,1]:
 		block(menu_set,Vector3(side*2.4,1.5,-1.65),Vector3(0.38,3.0,0.48),Color("3d596b"))
 		var beam:=block(menu_set,Vector3(side*2.16,1.55,-1.38),Vector3(0.06,2.85,0.06),Color("54c9f8"))
@@ -2009,6 +2046,32 @@ func build_menu_set() -> void:
 	var panel:=block(menu_set,Vector3(0,0.06,0.02),Vector3(2.7,0.12,2.1),Color("3c566d"))
 	var rim:=block(menu_set,Vector3(0,0.025,0.03),Vector3(2.95,0.06,2.35),Color("54c9f8"))
 	rim.material_override=luminous(Color("54c9f8"))
+	for side in [-1,1]:
+		var lamp:=OmniLight3D.new()
+		menu_set.add_child(lamp)
+		lamp.position=Vector3(side*1.8,2.4,0.9)
+		lamp.light_color=Color("55caff") if side<0 else Color("ffc58d")
+		lamp.light_energy=0.75
+		lamp.omni_range=5.0
+		lamp.shadow_enabled=false
+		menu_lights.append(lamp)
+	menu_dust=MultiMeshInstance3D.new()
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	var dot:=SphereMesh.new()
+	dot.radius=0.012
+	dot.height=0.024
+	dot.radial_segments=6
+	dot.rings=3
+	mm.mesh=dot
+	mm.instance_count=28
+	menu_dust.multimesh=mm
+	menu_dust.material_override=luminous(Color("75c6ef"))
+	menu_set.add_child(menu_dust)
+	for n in range(mm.instance_count):
+		var p:=Vector3(rng.randf_range(-2.4,2.4),rng.randf_range(0.0,3.2),rng.randf_range(-1.5,1.4))
+		menu_dust_positions.append(p)
+		mm.set_instance_transform(n,Transform3D(Basis.IDENTITY,p))
 	if is_instance_valid(menu_model): menu_model.position.y=0.12
 
 func add_weapon_preview(box: VBoxContainer, slot: int) -> void:
