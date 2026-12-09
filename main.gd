@@ -35,6 +35,8 @@ var medkits := 3
 var dash_time := 0.0
 var ended := false
 var facing := Vector3(0,0,-1)
+var aim_yaw := 0.0
+var look_sensitivity := 0.009
 var spawn_points: Array[Vector3] = []
 var effects: Array = []
 
@@ -246,28 +248,26 @@ func clear_line(a: Vector3,b: Vector3) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(a+Vector3.UP,b+Vector3.UP,1)
 	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
-func fire_at(target: CharacterBody3D) -> void:
-	var direction := facing
-	if target != null:
-		direction = (target.position-player.position).normalized()
-	facing = direction
-	hero.rotation.y = atan2(-direction.x,-direction.z)
+func fire_at() -> void:
 	ammo -= 1
 	cooldown = 0.16
-	var from := player.position+Vector3(0,1,-0.1)+direction*1.0
-	var to := from + direction*13.0
-	if target != null:
-		to = target.position+Vector3.UP
-	else:
-		var q := PhysicsRayQueryParameters3D.create(from,to,1)
-		var hit := get_world_3d().direct_space_state.intersect_ray(q)
-		if not hit.is_empty(): to = hit["position"]
-	var beam := block(self,(from+to)/2,Vector3(0.06,0.06,from.distance_to(to)),Color("ffdb52"))
-	beam.look_at(to)
-	effects.append([beam,0.075])
+	var origin := player.position+Vector3.UP
+	var from := origin+facing*0.72
+	var to := origin+facing*16.0
+	var query := PhysicsRayQueryParameters3D.create(origin,to,3)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		to = hit["position"]
+	var length := from.distance_to(to)
+	if length>0.05:
+		var beam := block(self,(from+to)/2,Vector3(0.055,0.055,length),Color("ffdb52"))
+		beam.look_at(to)
+		effects.append([beam,0.075])
 	var flash := sphere(self,from,Vector3(0.45,0.45,0.45),Color("fff0a0"))
 	effects.append([flash,0.07])
-	if target == null: return
+	if hit.is_empty(): return
+	var target = hit["collider"]
+	if not target is CharacterBody3D or not enemies.has(target): return
 	var health: float = target.get_meta("hp")-30.0
 	target.set_meta("hp",health)
 	if health <= 0:
@@ -285,12 +285,9 @@ func _physics_process(dt: float) -> void:
 	player.velocity = dir * (11.0 if dash_time>0 else 6.2)
 	player.move_and_slide()
 	var firing := fire_id != -1 or Input.is_physical_key_pressed(KEY_F)
-	var aim := look_move if look_id != -1 and look_move.length()>0.12 else fire_move
-	if aim.length()>0.15:
-		facing = Vector3(aim.x,0,aim.y).normalized()
-	elif dir.length()>0.05 and not firing and look_id == -1:
-		facing = dir.normalized()
-	hero.rotation.y = atan2(-facing.x,-facing.z)
+	# Relative swipe aiming, independent of walking.
+	facing = Vector3(-sin(aim_yaw),0,-cos(aim_yaw))
+	hero.rotation.y = aim_yaw
 	animate_legs(hero,dir.length()>0.05)
 	# Fixed overhead camera: follows only player translation, never aim input.
 	camera.position = player.position + Vector3(0,35,17.07)
@@ -302,8 +299,6 @@ func _physics_process(dt: float) -> void:
 			ammo += n
 			reserve -= n
 	elif ammo == 0: reload()
-	var target: CharacterBody3D = null
-	var nearest := 13.0
 	for e in enemies:
 		var delta := player.position-e.position
 		var distance := delta.length()
@@ -314,10 +309,7 @@ func _physics_process(dt: float) -> void:
 		visual.rotation.y = atan2(-d.x,-d.z)
 		animate_legs(visual,distance>1.1)
 		if distance<1.45: hp -= dt*9.0
-		if distance<nearest and facing.dot(-d)>0.96 and clear_line(player.position,e.position):
-			nearest = distance
-			target = e
-	if firing and cooldown<=0 and reload_time<=0 and ammo>0: fire_at(target)
+	if firing and cooldown<=0 and reload_time<=0 and ammo>0: fire_at()
 	for i in range(effects.size()-1,-1,-1):
 		effects[i][1] -= dt
 		if effects[i][1]<=0:
@@ -453,10 +445,8 @@ func move_vector(point: Vector2) -> Vector2:
 	knobs["MOVE"].position = Vector2(46,46)+v*43.0
 	return v
 
-func aim_vector(point: Vector2) -> Vector2:
-	var center := camera.unproject_position(player.position+Vector3.UP)
-	var delta := point-center
-	return delta.normalized() if delta.length()>12.0 else Vector2.ZERO
+func rotate_aim(relative: Vector2) -> void:
+	aim_yaw = wrapf(aim_yaw-relative.x*look_sensitivity,-PI,PI)
 
 func _input(event: InputEvent) -> void:
 	if ended or pads.is_empty(): return
@@ -479,7 +469,7 @@ func _input(event: InputEvent) -> void:
 					knobs["FIRE"].modulate = Color("ffb16b")
 				elif look_id == -1:
 					look_id = event.index
-					look_move = aim_vector(event.position)
+					look_move = Vector2.ZERO
 		else:
 			if event.index == touch_id:
 				touch_id = -1
@@ -496,9 +486,9 @@ func _input(event: InputEvent) -> void:
 		if event.index == touch_id:
 			touch_move = move_vector(event.position)
 		elif event.index == fire_id:
-			fire_move = aim_vector(event.position)
+			rotate_aim(event.relative)
 		elif event.index == look_id:
-			look_move = aim_vector(event.position)
+			rotate_aim(event.relative)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
