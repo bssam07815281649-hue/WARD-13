@@ -5,6 +5,8 @@ var hero: Node3D
 var camera: Camera3D
 var enemies: Array[CharacterBody3D] = []
 var materials := {}
+var mesh_cache := {}
+var actor_shadow_material: ShaderMaterial
 var rng := RandomNumberGenerator.new()
 var hp := 100.0
 var ammo := 30
@@ -54,9 +56,11 @@ func mat(c: Color) -> StandardMaterial3D:
 
 func block(parent: Node3D, pos: Vector3, size: Vector3, color: Color, solid := false) -> MeshInstance3D:
 	var obj := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	obj.mesh = mesh
+	if not mesh_cache.has(size):
+		var mesh := BoxMesh.new()
+		mesh.size = size
+		mesh_cache[size] = mesh
+	obj.mesh = mesh_cache[size]
 	obj.material_override = mat(color)
 	parent.add_child(obj)
 	obj.position = pos
@@ -72,10 +76,12 @@ func block(parent: Node3D, pos: Vector3, size: Vector3, color: Color, solid := f
 
 func sphere(parent: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
 	var obj := MeshInstance3D.new()
-	var mesh := SphereMesh.new()
-	mesh.radial_segments = 12
-	mesh.rings = 6
-	obj.mesh = mesh
+	if not mesh_cache.has("sphere"):
+		var mesh := SphereMesh.new()
+		mesh.radial_segments = 16
+		mesh.rings = 8
+		mesh_cache["sphere"] = mesh
+	obj.mesh = mesh_cache["sphere"]
 	obj.material_override = mat(color)
 	parent.add_child(obj)
 	obj.position = pos
@@ -90,14 +96,14 @@ func _ready() -> void:
 	env.background_color = Color("263847")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("e4efff")
-	env.ambient_light_energy = 0.72
+	env.ambient_light_energy = 0.48
 	world.environment = env
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	add_child(sun)
 	sun.rotation_degrees = Vector3(-58,-40,0)
 	sun.light_color = Color("fff2df")
-	sun.light_energy = 0.78
+	sun.light_energy = 0.72
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 42.0
 	build_hospital()
@@ -106,7 +112,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 36
+	camera.size = 31.5
 	camera.current = true
 	camera.position = player.position + Vector3(0,35,17.07)
 	camera.rotation_degrees = Vector3(-64,0,0)
@@ -132,19 +138,20 @@ func light_strip(pos: Vector3, size: Vector3, color: Color) -> void:
 	lamp.material_override = luminous(color)
 
 func wall(x: float, z: float, sx: float, sz: float) -> void:
-	block(self,Vector3(x,0.85,z),Vector3(sx,1.7,sz),Color("879ba9"),true)
+	block(self,Vector3(x,0.85,z),Vector3(sx,1.7,sz),Color("536777"),true)
 	block(self,Vector3(x,0.16,z),Vector3(sx+0.035,0.28,sz+0.035),Color("344b5d"))
 	block(self,Vector3(x,0.43,z),Vector3(sx+0.045,0.075,sz+0.045),Color("b49b50"))
 	block(self,Vector3(x,1.48,z),Vector3(sx+0.06,0.22,sz+0.06),Color("315a76"))
-	block(self,Vector3(x,1.73,z),Vector3(sx+0.12,0.13,sz+0.12),Color("607c94"))
-	block(self,Vector3(x,1.81,z),Vector3(sx+0.065,0.035,sz+0.065),Color("a0b5c4"))
+	block(self,Vector3(x,1.73,z),Vector3(sx+0.12,0.13,sz+0.12),Color("344f69"))
+	block(self,Vector3(x,1.81,z),Vector3(sx+0.065,0.035,sz+0.065),Color("537995"))
 
 func doorway_detail(x: float,z: float,side: int) -> void:
-	for edge in [-4.9,4.9]:
+	for edge in [-2.5,2.5]:
 		var pz: float = z+edge
 		block(self,Vector3(x,0.85,pz),Vector3(0.56,1.7,0.23),Color("344b5f"))
-		block(self,Vector3(x,1.73,pz),Vector3(0.65,0.18,0.34),Color("718fa5"))
+		block(self,Vector3(x,1.73,pz),Vector3(0.65,0.18,0.34),Color("3c5874"))
 		light_strip(Vector3(x-side*0.32,1.2,pz),Vector3(0.075,0.28,0.16),Color("ff5256"))
+		light_strip(Vector3(x,1.84,pz),Vector3(0.30,0.025,0.18),Color("f44340"))
 		for stripe in range(3):
 			var stripe_mesh := block(self,Vector3(x-side*0.64,0.048,pz+(stripe-1)*0.28),Vector3(0.52,0.012,0.10),Color("d4a632"))
 			stripe_mesh.rotation.y = deg_to_rad(35.0*side)
@@ -156,8 +163,8 @@ func bed(x: float,z: float) -> void:
 			sphere(self,Vector3(x+dx,0.15,z+dz),Vector3(0.25,0.25,0.25),Color("283642"))
 	block(self,Vector3(x,0.35,z),Vector3(1.25,0.7,2.4),Color("95a8b8"),true)
 	block(self,Vector3(x,0.69,z),Vector3(1.20,0.14,2.22),Color("e4eaf0"))
-	block(self,Vector3(x,0.81,z+0.23),Vector3(1.13,0.18,1.62),Color("3176c2"))
-	block(self,Vector3(x,0.94,z-0.73),Vector3(0.94,0.18,0.55),Color("f5f6fa"))
+	block(self,Vector3(x,0.81,z+0.23),Vector3(1.13,0.18,1.62),Color("225b9c"))
+	block(self,Vector3(x,0.94,z-0.73),Vector3(0.94,0.18,0.55),Color("cdd7df"))
 	for dz in [-1.19,1.19]:
 		block(self,Vector3(x,0.88,z+dz),Vector3(1.3,0.65,0.12),Color("c2d0d9"))
 	for dx in [-0.65,0.65]:
@@ -181,13 +188,16 @@ void fragment() {
 	vec2 cell = floor(p / 2.0);
 	vec2 uv = fract(p / 2.0);
 	float variation = fract(sin(dot(cell, vec2(12.9898,78.233))) * 43758.5453);
-	vec3 base = mix(vec3(0.34,0.40,0.46),vec3(0.49,0.55,0.60),variation*0.65);
-	float grout = smoothstep(0.005,0.022,min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y)));
-	base = mix(vec3(0.22,0.28,0.32),base,grout);
+	vec3 base = mix(vec3(0.23,0.28,0.34),vec3(0.38,0.43,0.49),variation*0.48);
+	float grout = smoothstep(0.003,0.012,min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y)));
+	base = mix(base*0.68,base,grout);
 	// Stylized baked ceiling-light reflections, inexpensive on mobile.
 	vec2 q = fract((p + vec2(2.0,0.0))/vec2(8.0,10.0))-0.5;
-	float reflection = exp(-abs(q.x)*20.0-abs(q.y)*13.0);
-	ALBEDO = base + vec3(0.23,0.31,0.38)*reflection;
+	vec2 a = abs(q);
+	float core = (1.0-smoothstep(0.045,0.075,a.x))*(1.0-smoothstep(0.09,0.14,a.y));
+	float halo = exp(-a.x*a.x*55.0-a.y*a.y*30.0);
+	float reflection = core*0.55+halo*0.30;
+	ALBEDO = base + vec3(0.18,0.24,0.31)*reflection;
 	ROUGHNESS = 0.32;
 	METALLIC = 0.06;
 	SPECULAR = 0.45;
@@ -225,7 +235,7 @@ func build_hospital() -> void:
 			bed(side*20,z+5)
 			spawn_points.append(Vector3(side*17,0,z+1))
 			block(self,Vector3(side*12,0.6,z+6),Vector3(0.9,1.2,1.1),Color("a6c7d5"),true)
-			doorway_detail(x,z+0.5,side)
+			doorway_detail(x,z+1.5,side)
 		spawn_points.append(Vector3(0,0,z))
 	# Large central reception islands and clearly marked cross.
 	for z in [-30,10]:
@@ -245,6 +255,35 @@ func build_hospital() -> void:
 				block(self,Vector3(side*13, shelf,z+2.34),Vector3(1.35,0.06,0.05),Color("526a75"))
 				block(self,Vector3(side*13,shelf+0.13,z+2.37),Vector3(0.32,0.05,0.05),Color("d4e1e8"))
 
+# Reusable rounded stylized parts, shared primitive meshes and materials.
+func rounded(parent: Node3D, pos: Vector3, size: Vector3, color: Color, tilt: float = 0.0) -> MeshInstance3D:
+	var part := sphere(parent,pos,size,color)
+	part.rotation.x = tilt
+	return part
+
+func actor_shadow(body: Node3D, radius: float) -> void:
+	if actor_shadow_material == null:
+		var shader := Shader.new()
+		shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+void fragment() {
+	float d = length(UV-vec2(0.5))*2.0;
+	ALBEDO = vec3(0.055,0.075,0.10);
+	ALPHA = (1.0-smoothstep(0.22,1.0,d))*0.44;
+}
+"""
+		actor_shadow_material = ShaderMaterial.new()
+		actor_shadow_material.shader = shader
+	var shadow := MeshInstance3D.new()
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(radius*2.0,radius*2.0)
+	shadow.mesh = mesh
+	shadow.material_override = actor_shadow_material
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(shadow)
+	shadow.position = Vector3(0,0.04,0.10)
+
 func make_actor(is_enemy: bool, pos: Vector3, kind := 0) -> CharacterBody3D:
 	var body := CharacterBody3D.new()
 	body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
@@ -262,42 +301,67 @@ func make_actor(is_enemy: bool, pos: Vector3, kind := 0) -> CharacterBody3D:
 	var v := Node3D.new()
 	v.name = "Visual"
 	body.add_child(v)
-	var shirt := Color("447eb3") if is_enemy else Color("e9edf1")
-	var skin := Color("91ae56") if is_enemy else Color("c99b77")
-	if kind == 1: shirt = Color("c87943")
-	if kind == 2: shirt = Color("87539b")
-	sphere(v,Vector3(0,0.86,0),Vector3(0.88,1.0,0.65),shirt)
-	sphere(v,Vector3(0,1.48,-0.02),Vector3(0.68,0.76,0.68),skin)
+	var shirt := Color("2454a0") if is_enemy else Color("344859")
+	var skin := Color("729b27") if is_enemy else Color("bf9268")
+	var pants := Color("27394c") if is_enemy else Color("303b40")
+	var shoe := Color("202833")
+	if kind == 1: shirt = Color("bb5929")
+	if kind == 2: shirt = Color("77469c")
+	# Torso with layered shoulders and waistband.
+	rounded(v,Vector3(0,0.78,0.01),Vector3(0.69,0.55,0.50),pants)
+	rounded(v,Vector3(0,1.02,0),Vector3(0.90,0.82,0.66),shirt)
+	rounded(v,Vector3(0,1.32,0),Vector3(0.32,0.34,0.31),skin)
+	rounded(v,Vector3(0,1.59,-0.035),Vector3(0.88,0.90,0.83),skin)
 	if is_enemy:
-		for dx in [-0.15,0.15]:
-			sphere(v,Vector3(dx,1.5,-0.31),Vector3(0.12,0.1,0.08),Color("f7df76"))
+		rounded(v,Vector3(0,1.43,-0.24),Vector3(0.56,0.34,0.48),Color("5e8126"))
+		rounded(v,Vector3(0,1.45,-0.43),Vector3(0.29,0.15,0.07),Color("283c20"))
+		for side in [-1,1]:
+			rounded(v,Vector3(side*0.18,1.67,-0.405),Vector3(0.25,0.20,0.12),Color("405523"))
+			var eye := rounded(v,Vector3(side*0.18,1.68,-0.462),Vector3(0.14,0.085,0.065),Color("ffdf65"))
+			eye.material_override = luminous(Color("e3ca4c"))
+			var brow := rounded(v,Vector3(side*0.18,1.77,-0.40),Vector3(0.26,0.10,0.15),Color("537022"))
+			brow.rotation.z = side*0.22
 	else:
-		sphere(v,Vector3(0,1.62,0.025),Vector3(0.73,0.57,0.73),Color("394c58"))
+		rounded(v,Vector3(0,1.72,0.015),Vector3(0.94,0.78,0.94),Color("263747"))
+		rounded(v,Vector3(0,1.61,-0.37),Vector3(0.68,0.20,0.22),Color("1c2b36"))
+		rounded(v,Vector3(0,1.00,0.12),Vector3(0.95,0.74,0.64),Color("887344"))
+		block(v,Vector3(0,0.95,0.43),Vector3(0.66,0.57,0.30),Color("635538"))
+		for side in [-1,1]:
+			block(v,Vector3(side*0.20,0.95,0.61),Vector3(0.16,0.36,0.11),Color("9d8956"))
+			block(v,Vector3(side*0.25,0.91,-0.33),Vector3(0.20,0.30,0.15),Color("a58f57"))
 	for side in [-1,1]:
-		var leg := block(v,Vector3(side*0.22,0.26,0),Vector3(0.27,0.5,0.32),Color("354555"))
+		# Feet and legs share a pivot; animate together.
+		var leg := Node3D.new()
 		leg.name = "LegL" if side == -1 else "LegR"
-		sphere(v,Vector3(side*0.43,0.98,-0.1),Vector3(0.29,0.32,0.35),shirt)
-		sphere(v,Vector3(side*0.43,0.89,-0.37),Vector3(0.25,0.28,0.65),skin)
-		block(v,Vector3(side*0.22,0.12,-0.12),Vector3(0.3,0.22,0.46),Color("263743"))
+		v.add_child(leg)
+		leg.position = Vector3(side*0.23,0.51,0)
+		rounded(leg,Vector3(0,-0.17,0),Vector3(0.34,0.55,0.35),pants)
+		rounded(leg,Vector3(0,-0.40,-0.09),Vector3(0.36,0.22,0.56),shoe)
+		var arm := Node3D.new()
+		arm.name = "ArmL" if side == -1 else "ArmR"
+		v.add_child(arm)
+		arm.position = Vector3(side*0.46,1.12,-0.04)
+		rounded(arm,Vector3(0,0,0),Vector3(0.37,0.40,0.40),shirt)
+		rounded(arm,Vector3(-side*0.035,-0.13,-0.18),Vector3(0.27,0.36,0.47),skin,0.35)
+		rounded(arm,Vector3(-side*0.055,-0.15,-0.39),Vector3(0.29,0.26,0.29),skin if is_enemy else Color("25303a"))
 	if not is_enemy:
-		block(v,Vector3(0,0.95,0.34),Vector3(0.6,0.65,0.24),Color("596b50"))
-		block(v,Vector3(0.21,1.0,-0.64),Vector3(0.2,0.23,1.18),Color("28323b"))
+		var gun := Node3D.new()
+		gun.name = "Weapon"
+		v.add_child(gun)
+		gun.position = Vector3(0.16,1.04,-0.48)
+		block(gun,Vector3(0,0,-0.14),Vector3(0.22,0.22,0.65),Color("252d38"))
+		block(gun,Vector3(0,0.08,-0.18),Vector3(0.23,0.09,0.54),Color("65717a"))
+		block(gun,Vector3(0,-0.17,-0.05),Vector3(0.15,0.26,0.21),Color("151d26"))
+		block(gun,Vector3(0,0,-0.62),Vector3(0.12,0.12,0.46),Color("19232e"))
+		block(gun,Vector3(0,0,-0.85),Vector3(0.17,0.17,0.13),Color("3c4953"))
+		block(gun,Vector3(0,0.16,-0.26),Vector3(0.12,0.12,0.15),Color("182633"))
 	else:
 		body.set_meta("hp", 180.0 if kind == 2 else (40.0 if kind == 1 else 60.0))
 		body.set_meta("speed", 2.0 if kind == 2 else (5.2 if kind == 1 else 3.1))
 		body.set_meta("kind",kind)
+		v.set_meta("enemy",true)
 		if kind == 2: v.scale = Vector3(1.7,1.7,1.7)
-	# Cheap blob shadow, not a dynamic shadow map.
-	var shadow := MeshInstance3D.new()
-	var disc := CylinderMesh.new()
-	disc.top_radius = 0.58
-	disc.bottom_radius = 0.58
-	disc.height = 0.015
-	disc.radial_segments = 16
-	shadow.mesh = disc
-	shadow.material_override = mat(Color("9ba8ae"))
-	body.add_child(shadow)
-	shadow.position.y = 0.045
+	actor_shadow(body,0.99 if kind == 2 else 0.72)
 	return body
 
 func spawn_wave() -> void:
@@ -340,14 +404,24 @@ func fire_at() -> void:
 		to = hit["position"]
 	var length := from.distance_to(to)
 	if length>0.05:
-		var beam := block(self,(from+to)/2,Vector3(0.055,0.055,length),Color("ffdb52"))
+		var beam := block(self,(from+to)/2,Vector3(0.065,0.065,length),Color("ffdb52"))
+		beam.material_override = luminous(Color("ffbc38"))
 		beam.look_at(to)
 		effects.append([beam,0.075])
-	var flash := sphere(self,from,Vector3(0.45,0.45,0.45),Color("fff0a0"))
+	var flash := sphere(self,from,Vector3(0.35,0.28,0.75),Color("fff0a0"))
+	flash.material_override = luminous(Color("ffc54d"))
+	flash.rotation.y = atan2(-shot_direction.x,-shot_direction.z)
 	effects.append([flash,0.07])
+	var gun: Node3D = hero.get_node("Weapon")
+	gun.position.z = -0.35
+	create_tween().tween_property(gun,"position:z",-0.48,0.10)
 	if hit.is_empty(): return
 	var target = hit["collider"]
 	if not target is CharacterBody3D or not enemies.has(target): return
+	for n in range(3):
+		var spark := sphere(self,to+Vector3(rng.randf_range(-0.19,0.19),rng.randf_range(-0.10,0.25),rng.randf_range(-0.19,0.19)),Vector3(0.14,0.14,0.14),Color("ffcf50"))
+		spark.material_override = luminous(Color("ffb844"))
+		effects.append([spark,0.10])
 	var health: float = target.get_meta("hp")-30.0
 	target.set_meta("hp",health)
 	if health <= 0:
@@ -417,9 +491,18 @@ func _physics_process(dt: float) -> void:
 	hp_bar.value = maxf(0.0,hp)
 
 func animate_legs(v: Node3D, moving: bool) -> void:
-	var swing := sin(Time.get_ticks_msec()*0.013)*0.14 if moving else 0.0
-	v.get_node("LegL").position.z = swing
-	v.get_node("LegR").position.z = -swing
+	var phase := Time.get_ticks_msec()*0.013 + float(v.get_instance_id()%13)*0.4
+	var swing := sin(phase)*0.55 if moving else 0.0
+	var left: Node3D = v.get_node("LegL")
+	var right: Node3D = v.get_node("LegR")
+	left.rotation.x = swing
+	right.rotation.x = -swing
+	if v.has_meta("enemy"):
+		v.get_node("ArmL").rotation.x = -swing*0.24
+		v.get_node("ArmR").rotation.x = swing*0.24
+		v.position.y = absf(sin(phase))*0.045 if moving else 0.0
+	else:
+		v.position.y = absf(sin(phase))*0.032 if moving else 0.0
 
 func reload() -> void:
 	if reload_time<=0 and ammo<30 and reserve>0: reload_time = 1.1
