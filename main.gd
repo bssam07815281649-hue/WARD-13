@@ -44,13 +44,13 @@ var systems = Systems.new()
 const ZONES = ["HOSPITAL","RESEARCH LAB","SEWER NETWORK","CONTAINMENT BASE","REACTOR CORE"]
 const ZONE_COLORS = ["537995","35a9a6","77935a","9169a9","bf8345"]
 const WEAPONS = [
-	{"name":"SIDEARM","sound":"pistol","damage":32.0,"delay":0.36,"mag":15,"range":15.0,"color":"ffc970","unlock":1,"desc":"Reliable single shots"},
-	{"name":"ASSAULT RIFLE","sound":"rifle","damage":23.0,"delay":0.13,"mag":35,"range":17.0,"color":"ffbd50","unlock":2,"desc":"Rapid automatic fire"},
-	{"name":"SCATTERGUN","sound":"shotgun","damage":24.0,"delay":0.62,"mag":8,"range":10.0,"color":"ffdf91","unlock":2,"desc":"Five-pellet spread"},
-	{"name":"FLAME JET","sound":"flame","damage":12.0,"delay":0.11,"mag":60,"range":6.5,"color":"ff803a","unlock":3,"desc":"Short-range burning cone"},
-	{"name":"ARC CASTER","sound":"shock","damage":48.0,"delay":0.48,"mag":14,"range":14.0,"color":"5ad8ff","unlock":4,"desc":"Lightning jumps between targets"},
-	{"name":"PULSE LASER","sound":"laser","damage":27.0,"delay":0.17,"mag":32,"range":20.0,"color":"e75aff","unlock":5,"desc":"Piercing energy beam"},
-	{"name":"ROCKET POD","sound":"rocket","damage":95.0,"delay":0.85,"mag":5,"range":17.0,"color":"ffb257","unlock":5,"desc":"Explosive area damage"}
+	{"name":"P1911","sound":"pistol","damage":32.0,"delay":0.28,"mag":15,"range":15.0,"color":"ffc970","unlock":1,"desc":"Semi-auto sidearm"},
+	{"name":"AKM","sound":"ak","damage":30.0,"delay":0.14,"mag":30,"range":17.0,"color":"ffbd50","unlock":2,"desc":"Hard-hitting automatic rifle"},
+	{"name":"S1897","sound":"shotgun","damage":24.0,"delay":0.62,"mag":8,"range":10.0,"color":"ffdf91","unlock":2,"desc":"Five-pellet spread"},
+	{"name":"UMP45","sound":"smg","damage":18.0,"delay":0.095,"mag":35,"range":12.0,"color":"ff9858","unlock":3,"desc":"Fast close-range automatic"},
+	{"name":"M416","sound":"rifle","damage":25.0,"delay":0.115,"mag":40,"range":18.0,"color":"5ad8ff","unlock":4,"desc":"Versatile automatic rifle"},
+	{"name":"AWM","sound":"rifle","damage":110.0,"delay":0.95,"mag":5,"range":22.0,"color":"b4d9ff","unlock":5,"desc":"Long-range penetrating shot"},
+	{"name":"ROCKET LAUNCHER","sound":"rocket","damage":95.0,"delay":0.85,"mag":5,"range":17.0,"color":"ffb257","unlock":5,"desc":"Explosive area damage"}
 ]
 var profile := {"credits":0,"unlocked":1,"equipped":0,"levels":[0,0,0,0,0,0,0],"best":0,"muted":false}
 var stage := 1
@@ -91,6 +91,13 @@ var arena_notice := ""
 var notice_time := 0.0
 var loading_label: Label
 var light: DirectionalLight3D
+var hero_model: Node3D
+var hero_animation: AnimationPlayer
+var menu_model: Node3D
+var menu_animation: AnimationPlayer
+var menu_phase := 0.0
+var shooting_pose := 0.0
+var menu_camera_active := false
 var sector_gates: Dictionary = {}
 var sector_cleared := false
 var exit_marker: Node3D
@@ -165,10 +172,11 @@ func _ready() -> void:
 	light = sun
 	player = make_actor(false, Vector3(0,0,36))
 	hero = player.get_node("Visual")
+	install_hero_model()
 	camera = Camera3D.new()
 	add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 31.5
+	camera.size = 24.0
 	camera.current = true
 	camera.position = player.position + Vector3(0,35,17.07)
 	camera.rotation_degrees = Vector3(-64,0,0)
@@ -878,6 +886,7 @@ func fire_at(shot_direction: Vector3, hit: Dictionary) -> void:
 	cooldown = float(w["delay"])/rate_mult
 	systems.play(str(w["sound"]))
 	var tint := Color(str(w["color"]))
+	shooting_pose=0.25
 	var origin := player.position+Vector3.UP
 	var muzzle := origin+shot_direction*0.72
 	var impact: Vector3 = hit["position"]
@@ -905,22 +914,8 @@ func fire_at(shot_direction: Vector3, hit: Dictionary) -> void:
 					var victim: CharacterBody3D = pellet["collider"]
 					hits[victim] = float(hits.get(victim,0.0))+damage
 			for victim in hits: damage_enemy(victim,float(hits[victim]))
-		3:
-			for victim in enemies.duplicate():
-				var delta: Vector3 = victim.position-player.position
-				if delta.length()<weapon_range() and shot_direction.dot(delta.normalized())>0.82 and clear_line(player.position,victim.position):
-					damage_enemy(victim,damage)
-			burst(impact,tint,4)
-		4:
-			var center := target.position
+		3,4:
 			damage_enemy(target,damage)
-			var chain := 0
-			for victim in enemies.duplicate():
-				if victim!=target and victim.position.distance_to(center)<4.5 and clear_line(center,victim.position):
-					shot_fx(center+Vector3.UP,victim.position+Vector3.UP,tint)
-					damage_enemy(victim,damage*0.55)
-					chain+=1
-					if chain>=3: break
 		5:
 			for victim in enemies.duplicate():
 				var delta: Vector3 = victim.position-player.position
@@ -947,8 +942,8 @@ func _physics_process(dt: float) -> void:
 	player.move_and_slide()
 	footstep_clock=maxf(0.0,footstep_clock-dt)
 	if player.get_real_velocity().length()>0.3 and footstep_clock<=0.0:
-		systems.play("footstep",-26.0)
-		footstep_clock=0.28
+		systems.play("footstep",-27.0)
+		footstep_clock=0.34
 	if navigation_dirty:
 		navigation_dirty=false
 		refresh_navigation()
@@ -956,7 +951,9 @@ func _physics_process(dt: float) -> void:
 	aim_yaw = lerp_angle(aim_yaw,target_yaw,1.0-exp(-32.0*dt))
 	facing = Vector3(-sin(aim_yaw),0,-cos(aim_yaw))
 	hero.rotation.y = aim_yaw
+	shooting_pose=maxf(0.0,shooting_pose-dt)
 	animate_legs(hero,dir.length()>0.05)
+	update_hero_animation(dir.length()>0.05)
 	# Fixed overhead camera: follows only player translation, never aim input.
 	camera.position = player.position + Vector3(0,35,17.07)
 	cooldown = maxf(0,cooldown-dt)
@@ -994,6 +991,7 @@ func _physics_process(dt: float) -> void:
 	
 
 func animate_legs(v: Node3D, moving: bool) -> void:
+	if v==hero and is_instance_valid(hero_model): return
 	if v.has_meta("creature"):
 		animate_creature(v,moving)
 		return
@@ -1337,19 +1335,38 @@ func menu_button(box: VBoxContainer, value: String, action: Callable, color: Col
 	b.add_theme_stylebox_override("pressed",ui_style(color.darkened(0.60),color,16))
 	b.add_theme_stylebox_override("disabled",ui_style(Color("1b2532"),Color("394b59"),16))
 	b.pressed.connect(action)
+	b.pressed.connect(func(): systems.play("click",-20.0))
 	return b
 
 func show_menu() -> void:
-	mode = "menu"
-	var box := make_overlay()
-	menu_label(box,"W A R D   /   1 3",23,Color("78cde9"))
-	menu_label(box,"CONTAINMENT",58)
-	menu_label(box,"SURVIVE  •  EXPLORE  •  EVOLVE",20,Color("b6c8dc"))
-	menu_label(box,"CREDITS %d   /   BEST %d" % [profile["credits"],profile["best"]],26,Color("edc879"))
-	menu_button(box,"START MISSION",show_stages,Color("68e3a6"),false,100)
-	menu_button(box,"ARMORY  /  WEAPON UPGRADES",show_armory,Color("eac06b"),false,92)
-	menu_button(box,"SOUND: "+("OFF" if profile["muted"] else "ON"),toggle_audio)
-	menu_label(box,"LEFT: MOVE   /   RIGHT: AIM\nAuto fire when a creature is in your sights.",22,Color("b6c8dc"))
+	mode="menu"
+	menu_camera_active=true
+	prepare_menu_scene()
+	var box:=make_overlay()
+	var backdrop: ColorRect=overlay.get_child(0)
+	backdrop.color=Color("08152345")
+	var margin: MarginContainer=overlay.get_child(1)
+	margin.add_theme_constant_override("margin_top",40)
+	box.add_theme_constant_override("separation",12)
+	menu_label(box,"W A R D   /   1 3",24,Color("71d7ff"))
+	menu_label(box,"CONTAINMENT",52,Color("f4f8ff"))
+	menu_label(box,"OPERATION  /  NIGHTFALL",20,Color("e5b975"))
+	var space:=Control.new()
+	space.custom_minimum_size.y=490
+	space.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	box.add_child(space)
+	var title:=menu_label(box,"OPERATIVE  •  "+str(WEAPONS[int(profile["equipped"])]["name"]),25,Color("e9c77b"))
+	menu_label(box,"CREDITS %d     •     BEST %d" % [profile["credits"],profile["best"]],22,Color("c9e1ed"))
+	var play_button:=menu_button(box,"▶   START MISSION",show_stages,Color("6ce3b3"),false,96)
+	menu_button(box,"ARMORY  /  WEAPON UPGRADES",show_armory,Color("eac06b"),false,82)
+	menu_button(box,"SOUND: "+("OFF" if profile["muted"] else "ON"),toggle_audio,Color("78b9dc"),false,64)
+	menu_label(box,"TWIN STICK  •  AUTO FIRE",17,Color("b6c8dc"))
+	box.modulate.a=0.0
+	var tween:=create_tween()
+	tween.tween_property(box,"modulate:a",1.0,0.45)
+	var pulse:=create_tween().set_loops()
+	pulse.tween_property(play_button,"self_modulate",Color("c6ffe6"),0.85)
+	pulse.tween_property(play_button,"self_modulate",Color.WHITE,0.85)
 
 func toggle_audio() -> void:
 	profile["muted"] = not bool(profile["muted"])
@@ -1358,6 +1375,7 @@ func toggle_audio() -> void:
 	show_menu()
 
 func show_stages() -> void:
+	menu_camera_active=false
 	var box := make_overlay()
 	menu_label(box,"SELECT SECTOR",40,Color("78cde9"))
 	for n in range(1,6):
@@ -1366,6 +1384,7 @@ func show_stages() -> void:
 	menu_button(box,"BACK",show_menu)
 
 func show_armory() -> void:
+	menu_camera_active=false
 	var box := make_overlay()
 	menu_label(box,"ARMORY",46,Color("edc879"))
 	menu_label(box,"CREDITS %d" % int(profile["credits"]),28)
@@ -1412,6 +1431,13 @@ func start_stage(n: int) -> void:
 	await get_tree().process_frame
 	print("WARD13: building sector ",n)
 	stage=n
+	menu_camera_active=false
+	if is_instance_valid(menu_model): menu_model.hide()
+	player.show()
+	camera.size=24.0
+	camera.rotation_degrees=Vector3(-64,0,0)
+	camera.position=player.position+Vector3(0,35,17.07)
+	if light!=null: light.light_energy=0.72
 	equipped=clampi(int(profile["equipped"]),0,WEAPONS.size()-1)
 	if int(WEAPONS[equipped]["unlock"])>int(profile["unlocked"]): equipped=0
 	ammo=mag_size()
@@ -1779,6 +1805,10 @@ func resume_run() -> void:
 
 func build_equipped_weapon() -> void:
 	var gun: Node3D=hero.get_node("Weapon")
+	if is_instance_valid(hero_model):
+		select_model_weapon(hero_model,equipped)
+		gun.hide()
+		return
 	for child in gun.get_children():
 		gun.remove_child(child)
 		child.queue_free()
@@ -1863,3 +1893,87 @@ func recover_enemy_position(old_pos: Vector3) -> Vector3:
 			best=p
 			best_distance=distance
 	return best
+
+# Imported skinned game character, with original animations and separate weapon meshes.
+const SOLDIER_PATH = "res://assets/models/soldier.glb"
+const MODEL_WEAPON_NAMES = ["AK","GrenadeLauncher","Knife_1","Knife_2","Pistol","Revolver","Revolver_Small","RocketLauncher","ShortCannon","Shotgun","Shovel","SMG","Sniper","Sniper_2"]
+
+func model_animation(root: Node) -> AnimationPlayer:
+	if root is AnimationPlayer: return root as AnimationPlayer
+	for child in root.get_children():
+		var found:=model_animation(child)
+		if found!=null: return found
+	return null
+
+func select_model_weapon(root: Node, slot: int) -> void:
+	var selected: String=["Pistol","AK","Shotgun","SMG","AK","Sniper","RocketLauncher"][slot]
+	for child in root.get_children():
+		if child is MeshInstance3D:
+			var name_str:=String(child.name)
+			for weapon_name in MODEL_WEAPON_NAMES:
+				if name_str==weapon_name:
+					child.visible=name_str==selected
+					break
+		select_model_weapon(child,slot)
+
+func play_model_animation(anim: AnimationPlayer, wanted: String) -> void:
+	if anim==null: return
+	var chosen:=StringName("")
+	for name_id in anim.get_animation_list():
+		var name_str:=String(name_id)
+		if name_str==wanted or name_str.ends_with("/"+wanted):
+			chosen=name_id
+			break
+	if chosen==StringName(""): return
+	if anim.current_animation==chosen and anim.is_playing(): return
+	var clip:=anim.get_animation(chosen)
+	if clip!=null: clip.loop_mode=Animation.LOOP_LINEAR
+	anim.play(chosen,0.13)
+
+func load_soldier(parent: Node3D, slot: int) -> Node3D:
+	if not ResourceLoader.exists(SOLDIER_PATH): return null
+	var scene:=load(SOLDIER_PATH) as PackedScene
+	if scene==null: return null
+	var model:=scene.instantiate() as Node3D
+	if model==null: return null
+	parent.add_child(model)
+	model.scale=Vector3.ONE*1.02
+	model.rotation.y=PI
+	select_model_weapon(model,slot)
+	return model
+
+func install_hero_model() -> void:
+	hero_model=load_soldier(hero,0)
+	if hero_model==null: return
+	for child in hero.get_children():
+		if child!=hero_model and child is Node3D: child.hide()
+	hero_animation=model_animation(hero_model)
+	play_model_animation(hero_animation,"Idle_Shoot")
+
+func update_hero_animation(moving: bool) -> void:
+	if hero_animation==null: return
+	var name_str: String="Run_Shoot" if moving and shooting_pose>0.0 else ("Run_Gun" if moving else ("Idle_Shoot" if shooting_pose>0.0 else "Idle"))
+	play_model_animation(hero_animation,name_str)
+
+func prepare_menu_scene() -> void:
+	player.hide()
+	if not is_instance_valid(menu_model):
+		menu_model=load_soldier(self,int(profile["equipped"]))
+		if menu_model!=null:
+			menu_model.position=Vector3(0,0,36)
+			menu_animation=model_animation(menu_model)
+			play_model_animation(menu_animation,"Idle_Shoot")
+	if is_instance_valid(menu_model):
+		menu_model.show()
+		select_model_weapon(menu_model,int(profile["equipped"]))
+	camera.size=5.8
+	camera.position=Vector3(0,2.4,41.4)
+	camera.look_at(Vector3(0,1.05,36))
+	if light!=null: light.light_energy=1.12
+
+func _process(delta: float) -> void:
+	if mode=="menu" and menu_camera_active and is_instance_valid(menu_model):
+		menu_phase+=delta
+		menu_model.rotation.y=sin(menu_phase*0.42)*0.34
+		camera.position.x=sin(menu_phase*0.28)*0.18
+		camera.look_at(Vector3(0,1.05,36))
