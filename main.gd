@@ -92,6 +92,14 @@ var arena_notice := ""
 var notice_time := 0.0
 var loading_label: Label
 var light: DirectionalLight3D
+var sector_gates: Dictionary = {}
+var sector_cleared := false
+var exit_marker: Node3D
+var exit_label: Label3D
+var objective_label: Label
+var objective_clock := 0.0
+var current_zone_names: Array[String] = ["RECEPTION","PATIENT WARDS","INTENSIVE CARE","QUARANTINE","COMMAND WARD"]
+const SECTOR_NAMES = [["RECEPTION","PATIENT WARDS","INTENSIVE CARE","QUARANTINE","COMMAND WARD"],["ENTRY LAB","ANALYSIS","SPECIMENS","CONTAINMENT","CONTROL LAB"],["ACCESS","PUMP ROOM","DRAINAGE","TOXIC CHAMBER","MAIN PUMP"],["SECURITY","ARMORY","CELL BLOCK","BREACH","COMMAND"],["ACCESS","COOLING","POWER CELLS","REACTOR HALL","CORE"]]
 
 func mat(c: Color) -> StandardMaterial3D:
 	if not materials.has(c):
@@ -707,35 +715,133 @@ func animate_creature(v: Node3D,moving: bool) -> void:
 	if v.has_node("Tail"):
 		v.get_node("Tail").rotation.z = sin(phase*0.37)*0.13
 
+# Five physical sectors per chapter. No timed or random-location waves.
+func sector_center(n: int) -> float:
+	return 40.0-float(n-1)*20.0
+
+func sector_exit_z(n: int) -> float:
+	return sector_center(n)-10.0 if n<5 else -46.0
+
+func setup_sector_gates() -> void:
+	for n in range(1,5):
+		var z := sector_exit_z(n)
+		var gate := block(self,Vector3(0,0.9,z),Vector3(20.0,1.8,0.60),Color("263e50"),true)
+		block(gate,Vector3(0,0.94,0),Vector3(20.05,0.12,0.68),Color("a07131"))
+		for k in range(-4,5):
+			var strip := block(gate,Vector3(k*2.0,0.99,0),Vector3(0.95,0.05,0.25),Color("e9aa48"))
+			strip.material_override=luminous(Color("e9aa48"))
+		sector_gates[n]=gate
+	exit_marker=Node3D.new()
+	add_child(exit_marker)
+	var pad := block(exit_marker,Vector3(0,0.045,0),Vector3(3.8,0.025,1.5),Color("3cbb92"))
+	pad.material_override=luminous(Color("3cbb92"))
+	for side in [-1,1]:
+		var arrow := block(exit_marker,Vector3(side*0.38,0.07,0.0),Vector3(0.13,0.025,0.95),Color("e4fff2"))
+		arrow.rotation.y=side*0.60
+	exit_label=Label3D.new()
+	exit_label.font_size=50
+	exit_label.pixel_size=0.014
+	exit_label.outline_size=5
+	exit_label.modulate=Color("92ffd5")
+	exit_label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	exit_label.no_depth_test=true
+	exit_marker.add_child(exit_label)
+	exit_label.position=Vector3(0,1.0,0)
+	exit_marker.hide()
+
+func valid_sector_spawn(wanted: Vector3,anchor: Vector3) -> Vector3:
+	var center := sector_center(wave)
+	var cell: Vector2i=systems.nearest_cell(wanted)
+	var candidate:=Vector3(cell.x,0,cell.y)
+	if absf(candidate.z-center)<9.0 and not systems.grid.is_point_solid(cell) and systems.route(anchor,candidate).size()>0:
+		return candidate
+	# Deterministic fallback to a connected central corridor tile.
+	for dz in [6,-6,3,-3,0]:
+		for x in [-7,7,-4,4,0]:
+			var p:=Vector3(x,0,center+dz)
+			var c: Vector2i=systems.nearest_cell(p)
+			var q:=Vector3(c.x,0,c.y)
+			if absf(q.z-center)<9.0 and not systems.grid.is_point_solid(c) and systems.route(anchor,q).size()>0:
+				return q
+	return anchor
+
 func spawn_wave() -> void:
-	message.text = "BOSS WAVE" if wave==5 else "WAVE %d / 5" % wave
-	for i in range(5+wave*4):
-		var p: Vector3 = spawn_points[rng.randi_range(0,spawn_points.size()-1)]
-		# Spawn in the nearby central lane, avoiding unreachable closed rooms.
-		p.x = rng.randf_range(-8,8)
-		p.z = clampf(player.position.z + (rng.randf_range(12,23) * (-1 if i%3 else 1)), -47,47)
-		var cell: Vector2i = systems.nearest_cell(p)
-		p = Vector3(cell.x,0,cell.y)
-		var kind := 4 if wave >= 3 and i == 0 else rng.randi_range(0,mini(wave+1,3))
-		if wave >= 2 and i%6 == 5: kind = 5
-		if wave==5 and i==0:
-			var boss_kind: int = [4,2,1,5,4][stage-1]
-			var boss := make_creature(p,boss_kind)
+	sector_cleared=false
+	exit_marker.hide()
+	var z:=sector_center(wave)
+	var anchor:=Vector3(0,0,z+5.0)
+	var slots: Array[Vector3] = [Vector3(-6,0,z-4),Vector3(6,0,z-5),Vector3(-16,0,z+1),Vector3(16,0,z+1),Vector3(-20,0,z+4),Vector3(20,0,z+4),Vector3(5,0,z+3),Vector3(-5,0,z+3),Vector3(0,0,z-7),Vector3(17,0,z-4),Vector3(-17,0,z-4),Vector3(7,0,z-7)]
+	var count:=mini(slots.size(),5+wave+int((stage-1)/2))
+	for n in range(count):
+		var p:=valid_sector_spawn(slots[n],anchor)
+		var kind:=int((n+wave+stage)%mini(6,2+wave))
+		if wave==5 and n==0:
+			var boss_kind: int=[4,2,1,5,4][stage-1]
+			var boss:=make_creature(p,boss_kind)
 			boss.set_meta("boss",true)
 			boss.set_meta("hp",420.0+stage*100.0)
 			boss.set_meta("max_hp",420.0+stage*100.0)
-			boss.get_node("Visual").scale *= 1.5
-			var boss_collision: CollisionShape3D = boss.get_child(0) as CollisionShape3D
-			var boss_shape: CapsuleShape3D = boss_collision.shape as CapsuleShape3D
-			boss_shape.radius = 1.0
-			boss_shape.height = 2.5
-			var boss_bar: MeshInstance3D = boss.get_node("HealthBar")
-			boss_bar.position = Vector3(0,2.1,-1.3)
-			boss_bar.scale = Vector3.ONE*1.55
+			boss.get_node("Visual").scale*=1.5
+			var shape: CollisionShape3D=boss.get_child(0) as CollisionShape3D
+			var capsule: CapsuleShape3D=shape.shape as CapsuleShape3D
+			capsule.radius=1.0
+			capsule.height=2.5
+			var bar: MeshInstance3D=boss.get_node("HealthBar")
+			bar.position=Vector3(0,2.1,-1.3)
+			bar.scale=Vector3.ONE*1.55
 			enemies.append(boss)
 			systems.play("boss")
 		else:
 			enemies.append(make_creature(p,kind))
+	message.text="AREA %d / 5 • %s" % [wave,SECTOR_NAMES[stage-1][wave-1]]
+	objective_label.text="CLEAR THE AREA  •  %d REMAINING" % enemies.size()
+	print("WARD13: area ",wave," enemies ",enemies.size())
+
+func update_sector(dt: float) -> void:
+	if mode!="run": return
+	# Eliminate invalid references without losing legitimate enemies.
+	for i in range(enemies.size()-1,-1,-1):
+		if not is_instance_valid(enemies[i]) or enemies[i].is_queued_for_deletion():
+			enemies.remove_at(i)
+	if not sector_cleared and enemies.is_empty():
+		sector_cleared=true
+		if sector_gates.has(wave):
+			var gate: Node3D=sector_gates[wave]
+			gate.queue_free()
+			sector_gates.erase(wave)
+			navigation_dirty=true
+		reserve+=mag_size()*2
+		run_credits+=25
+		exit_marker.position=Vector3(0,0,sector_exit_z(wave))
+		exit_label.text="NEXT AREA" if wave<5 else "EXTRACTION"
+		exit_marker.show()
+		systems.play("upgrade")
+		burst(exit_marker.position+Vector3.UP,Color("83ffd2"),8)
+	if sector_cleared:
+		message.text="AREA %d / 5  •  SECURED" % wave
+		objective_label.text="GO NORTH  /  %s  /  %dm" % ["NEXT AREA" if wave<5 else "EXTRACTION",roundi(player.position.distance_to(exit_marker.position))]
+		if wave<5 and player.position.z<sector_exit_z(wave)-2.0:
+			wave+=1
+			spawn_wave()
+		elif wave==5 and player.position.distance_to(exit_marker.position)<2.8:
+			finish(true)
+		return
+	objective_clock-=dt
+	if objective_clock>0.0: return
+	objective_clock=0.20
+	message.text="AREA %d / 5 • %s" % [wave,SECTOR_NAMES[stage-1][wave-1]]
+	var nearest: CharacterBody3D=null
+	var best:=INF
+	for enemy in enemies:
+		var distance:=enemy.position.distance_to(player.position)
+		if distance<best:
+			best=distance
+			nearest=enemy
+	if nearest!=null:
+		var d:=nearest.position-player.position
+		var compass:=["N","NE","E","SE","S","SW","W","NW"]
+		var index:=posmod(roundi(atan2(d.x,-d.z)/(PI/4.0)),8)
+		objective_label.text="%d LEFT  •  NEAREST %s %dm" % [enemies.size(),compass[index],roundi(best)]
 
 func clear_line(a: Vector3,b: Vector3) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(a+Vector3.UP,b+Vector3.UP,1)
@@ -867,7 +973,7 @@ func _physics_process(dt: float) -> void:
 	update_exploration(dt)
 	update_pickups(dt)
 	update_hazards(dt)
-	if hp>0 and mode=="run" and cooldown<=0 and reload_time<=0 and ammo>0:
+	if hp>0 and mode=="run" and not sector_cleared and cooldown<=0 and reload_time<=0 and ammo>0:
 		var shot: Dictionary = auto_fire_target()
 		if not shot.is_empty():
 			fire_at(shot["direction"],shot["hit"])
@@ -877,18 +983,7 @@ func _physics_process(dt: float) -> void:
 			effects[i][0].queue_free()
 			effects.remove_at(i)
 	if hp<=0 and mode=="run": finish(false)
-	if enemies.is_empty() and mode=="run":
-		if wave>=5: finish(true)
-		elif intermission<0:
-			intermission = 3.0
-			message.text = "WARD CLEARED • NEXT WAVE"
-			reserve += 30
-		else:
-			intermission -= dt
-			if intermission<=0:
-				intermission = -1
-				wave += 1
-				spawn_wave()
+	update_sector(dt)
 	hud.text = "HP %d  •  KILLS %d\nAMMO %d / %d    MED %d" % [maxi(0,int(hp)),kills,ammo,reserve,medkits]
 	hp_bar.max_value = max_hp
 	hp_bar.value = maxf(0.0,hp)
@@ -898,7 +993,7 @@ func _physics_process(dt: float) -> void:
 	if notice_time>0:
 		notice_time -= dt
 		message.text = arena_notice
-	elif intermission<0 and mode=="run": message.text = "BOSS WAVE" if wave==5 else "WAVE %d / 5" % wave
+	
 
 func animate_legs(v: Node3D, moving: bool) -> void:
 	if v.has_meta("creature"):
@@ -994,7 +1089,7 @@ func build_ui() -> void:
 	message.size = Vector2(320,40)
 	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message.layout_direction = Control.LAYOUT_DIRECTION_LTR
-	message.add_theme_font_size_override("font_size",22)
+	message.add_theme_font_size_override("font_size",17)
 	message.add_theme_color_override("font_color",Color.WHITE)
 	message.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var controls := HBoxContainer.new()
@@ -1020,7 +1115,7 @@ func build_ui() -> void:
 		if item == "HEAL": b.pressed.connect(heal)
 		elif item == "DASH": b.pressed.connect(dash)
 		else: b.pressed.connect(reload)
-	var info := hud_panel(root,Vector2(18,180),Vector2(455,52),Color("172b3be8"),Color("4e90aa"))
+	var info := hud_panel(root,Vector2(18,180),Vector2(455,80),Color("172b3be8"),Color("4e90aa"))
 	status_label = Label.new()
 	info.add_child(status_label)
 	status_label.position = Vector2(10,4)
@@ -1032,6 +1127,12 @@ func build_ui() -> void:
 	xp_bar.size = Vector2(435,10)
 	xp_bar.show_percentage = false
 	xp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	objective_label=Label.new()
+	info.add_child(objective_label)
+	objective_label.position=Vector2(10,48)
+	objective_label.add_theme_font_size_override("font_size",18)
+	objective_label.add_theme_color_override("font_color",Color("9cf1d1"))
+	objective_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	xp_bar.add_theme_stylebox_override("background",ui_style(Color("101b27"),Color("405267"),4))
 	xp_bar.add_theme_stylebox_override("fill",ui_style(Color("58b9fa"),Color("8bdbff"),4))
 	var pause_button := Button.new()
@@ -1328,6 +1429,7 @@ func start_stage(n: int) -> void:
 			spawn_crate(Vector3(side*17,0,z))
 			spawn_breakable(Vector3(side*16,0,z-2),z==3)
 		await get_tree().process_frame
+	setup_sector_gates()
 	refresh_navigation()
 	loading_label.text="DEPLOYING CREATURES"
 	await get_tree().process_frame
@@ -1479,7 +1581,8 @@ func damage_enemy(target: CharacterBody3D, amount: float) -> void:
 	elif kind==5 and enemies.size()<32 and not bool(target.get_meta("split_child",false)):
 		for n in range(3):
 			var pos := p+Vector3(cos(n*TAU/3.0),0,sin(n*TAU/3.0))*0.85
-			var child := make_creature(pos,2)
+			var cell: Vector2i=systems.nearest_cell(pos)
+			var child := make_creature(Vector3(cell.x,0,cell.y),2)
 			child.set_meta("hp",22.0)
 			child.set_meta("max_hp",22.0)
 			child.set_meta("split_child",true)
@@ -1574,11 +1677,12 @@ func update_creatures(dt: float) -> void:
 					burst(e.position,Color("ff9951"),5)
 				5:
 					spawn_poison(e.position)
-			if boss and enemies.size()<28:
+			if boss and enemies.size()<18 and int(e.get_meta("summons",0))<2:
+				e.set_meta("summons",int(e.get_meta("summons",0))+1)
 				for n in range(2):
 					var p := e.position+Vector3((n*2-1)*1.8,0,0)
-					var cell: Vector2i=systems.nearest_cell(p)
-					enemies.append(make_creature(Vector3(cell.x,0,cell.y),0))
+					var spawn:=valid_sector_spawn(p,Vector3(0,0,sector_center(wave)+5.0))
+					enemies.append(make_creature(spawn,0))
 				systems.play("boss",-17)
 			ability=rng.randf_range(3.3,5.7) if not boss else 2.8
 		e.set_meta("ability",ability)
@@ -1596,6 +1700,19 @@ func update_creatures(dt: float) -> void:
 		var move := (d+separation).limit_length()
 		e.velocity=move*speed*(2.3 if rush>0 else 1.0)+knock if distance>1.1 else knock
 		e.move_and_slide()
+		# A blocked creature must never hold the mission hostage.
+		var stuck:=float(e.get_meta("stuck",0.0))
+		if distance>2.5 and e.get_real_velocity().length()<0.20: stuck+=dt
+		else: stuck=maxf(0.0,stuck-dt*2.0)
+		if stuck>5.0:
+			var recovery:=valid_sector_spawn(Vector3(0,0,sector_center(wave)-4.0),Vector3(0,0,sector_center(wave)+5.0))
+			if recovery.distance_to(player.position)>3.0:
+				e.position=recovery
+				e.set_meta("next_route",0.0)
+				stuck=0.0
+			else:
+				e.set_meta("next_route",0.0)
+		e.set_meta("stuck",stuck)
 		var visual: Node3D=e.get_node("Visual")
 		if d.length()>0.01: visual.rotation.y=atan2(-d.x,-d.z)
 		animate_legs(visual,e.velocity.length()>0.2)
@@ -1648,43 +1765,7 @@ func update_exploration(dt: float) -> void:
 			systems.play("collect")
 			arena_notice="SECRET SUPPLY CACHE"
 			notice_time=2.0
-	if gate_active:
-		if gate_guards.is_empty():
-			for gate in room_gates: gate.queue_free()
-			room_gates.clear()
-			gate_active=false
-			refresh_navigation()
-			run_credits+=25
-			arena_notice="ROOM SECURED  +25 CR"
-			notice_time=2.5
-		return
-	scan_clock+=dt
-	if scan_clock<0.3: return
-	scan_clock=0.0
-	if absf(player.position.x)<13.5 or enemies.size()>24: return
-	var z := clampi(roundi(player.position.z/20.0)*20,-40,40)
-	if absf(player.position.z-z)>6.0: return
-	var side := 1 if player.position.x>0 else -1
-	var key := "%d_%d" % [side,z]
-	if explored.has(key): return
-	explored[key]=true
-	# Some wards are ambush rooms; others are quiet exploration.
-	if explored.size()>1 and rng.randf()>0.38:
-		arena_notice="ROOM DISCOVERED"
-		notice_time=1.8
-		return
-	var gate := block(self,Vector3(side*10,0.85,z+1.5),Vector3(0.45,1.7,5.0),Color("914448"),true)
-	room_gates.append(gate)
-	gate_active=true
-	refresh_navigation()
-	for n in range(3):
-		var p := Vector3(side*(19.0+n*0.9),0,z+1.8)
-		var guard := make_creature(p,n%3)
-		enemies.append(guard)
-		gate_guards.append(guard)
-	arena_notice="AMBUSH  /  DEFEAT ROOM GUARDS"
-	notice_time=3.0
-	systems.play("boss")
+	# Optional rooms remain open; sector gates alone control campaign progression.
 
 func show_pause() -> void:
 	if mode!="run": return
@@ -1749,6 +1830,8 @@ func refresh_navigation() -> void:
 		all_rects.append(obj["rect"])
 	for gate in room_gates:
 		all_rects.append(Rect2(Vector2(gate.position.x-0.225,gate.position.z-2.5),Vector2(0.45,5.0)))
+	for gate in sector_gates.values():
+		all_rects.append(Rect2(Vector2(-10.0,gate.position.z-0.30),Vector2(20.0,0.60)))
 	systems.rebuild_navigation(all_rects)
 	for enemy in enemies: enemy.set_meta("next_route",0.0)
 
