@@ -36,8 +36,9 @@ var dash_time := 0.0
 var ended := false
 var facing := Vector3(0,0,-1)
 var aim_yaw := 0.0
-var look_sensitivity := 0.0055
-var aim_assist_angle := 0.40
+var target_yaw := 0.0
+var fire_queued := false
+var aim_assist_angle := 0.16
 var aim_marker: MeshInstance3D
 var spawn_points: Array[Vector3] = []
 var effects: Array = []
@@ -301,8 +302,9 @@ func _physics_process(dt: float) -> void:
 	dash_time = maxf(0,dash_time-dt)
 	player.velocity = dir * (11.0 if dash_time>0 else 6.2)
 	player.move_and_slide()
-	var firing := fire_id != -1 or Input.is_physical_key_pressed(KEY_F)
-	# Relative swipe aiming, independent of walking.
+	var firing := fire_id != -1 or fire_queued or Input.is_physical_key_pressed(KEY_F)
+	# Twin stick aim: shortest-arc smoothing, independent of movement.
+	aim_yaw = lerp_angle(aim_yaw,target_yaw,1.0-exp(-32.0*dt))
 	facing = Vector3(-sin(aim_yaw),0,-cos(aim_yaw))
 	var shown_direction := assisted_direction() if firing else facing
 	hero.rotation.y = atan2(-shown_direction.x,-shown_direction.z)
@@ -330,6 +332,7 @@ func _physics_process(dt: float) -> void:
 		animate_legs(visual,distance>1.1)
 		if distance<1.45: hp -= dt*9.0
 	if firing and cooldown<=0 and reload_time<=0 and ammo>0: fire_at()
+	fire_queued = false
 	for i in range(effects.size()-1,-1,-1):
 		effects[i][1] -= dt
 		if effects[i][1]<=0:
@@ -410,6 +413,8 @@ func build_ui() -> void:
 	make_pad(root,"MOVE",Vector2(0.0,1.0),Vector2(28,-205),Color("367b99"))
 	pads["MOVE"].hide()
 	make_pad(root,"FIRE",Vector2(1.0,1.0),Vector2(-182,-205),Color("bf5543"))
+	make_pad(root,"AIM",Vector2(1.0,1.0),Vector2(-182,-390),Color("49758d"))
+	pads["AIM"].hide()
 	restart = Button.new()
 	root.add_child(restart)
 	restart.text = "PLAY AGAIN"
@@ -465,11 +470,12 @@ func move_vector(point: Vector2) -> Vector2:
 	knobs["MOVE"].position = Vector2(46,46)+v*43.0
 	return v
 
-func rotate_aim(relative: Vector2) -> void:
-	var speed := look_sensitivity
-	if relative.length() > 20.0: speed *= 1.65
-	if assisted_direction().dot(facing) < 0.999: speed *= 0.72
-	aim_yaw = wrapf(aim_yaw-relative.x*speed,-PI,PI)
+func circular_aim(point: Vector2, center: Vector2, pad_name: String) -> void:
+	var delta := point-center
+	knobs[pad_name].position = Vector2(46,46)+(delta/75.0).limit_length()*43.0
+	# Dead zone preserves last aim. Correct screen direction for camera tilt.
+	if delta.length()<12.0: return
+	target_yaw = atan2(-delta.x,-delta.y/sin(deg_to_rad(64.0)))
 
 func _input(event: InputEvent) -> void:
 	if ended or pads.is_empty(): return
@@ -488,30 +494,36 @@ func _input(event: InputEvent) -> void:
 			elif event.position.x >= half:
 				if fire_id == -1 and pad_hit("FIRE",event.position):
 					fire_id = event.index
-					fire_move = Vector2.ZERO
+					fire_queued = true
+					fire_origin = event.position
 					knobs["FIRE"].modulate = Color("ffb16b")
 				elif look_id == -1:
 					look_id = event.index
-					look_move = Vector2.ZERO
+					look_origin = event.position
+					var aim_pad: Panel = pads["AIM"]
+					aim_pad.global_position = event.position-Vector2(75,75)
+					aim_pad.show()
 		else:
 			if event.index == touch_id:
 				touch_id = -1
 				touch_move = Vector2.ZERO
+				knobs["MOVE"].position = Vector2(46,46)
 				pads["MOVE"].hide()
 			if event.index == fire_id:
 				fire_id = -1
-				fire_move = Vector2.ZERO
+				knobs["FIRE"].position = Vector2(46,46)
 				knobs["FIRE"].modulate = Color.WHITE
 			if event.index == look_id:
 				look_id = -1
-				look_move = Vector2.ZERO
+				knobs["AIM"].position = Vector2(46,46)
+				pads["AIM"].hide()
 	elif event is InputEventScreenDrag:
 		if event.index == touch_id:
 			touch_move = move_vector(event.position)
 		elif event.index == fire_id:
-			rotate_aim(event.relative)
+			circular_aim(event.position,fire_origin,"FIRE")
 		elif event.index == look_id:
-			rotate_aim(event.relative)
+			circular_aim(event.position,look_origin,"AIM")
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
