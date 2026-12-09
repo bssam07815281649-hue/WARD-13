@@ -76,6 +76,8 @@ var hazards: Array = []
 var destructibles: Array = []
 var explored: Dictionary = {}
 var room_gates: Array = []
+var breakable_cover: Array = []
+var bar_shader: Shader
 var gate_guards: Array = []
 var gate_active := false
 var ai_clock := 0.0
@@ -597,25 +599,47 @@ func bar_quad(parent: Node3D, size: Vector2,color: Color) -> MeshInstance3D:
 	return m
 
 func make_enemy_health(body: CharacterBody3D, giant: bool) -> void:
-	var bar := Node3D.new()
+	var bar := MeshInstance3D.new()
 	bar.name = "HealthBar"
+	var key := "health_quad"
+	if not mesh_cache.has(key):
+		var q := QuadMesh.new()
+		q.size = Vector2(1.40,0.25)
+		mesh_cache[key] = q
+	bar.mesh = mesh_cache[key]
+	if bar_shader == null:
+		bar_shader = Shader.new()
+		bar_shader.code = """
+shader_type spatial;
+render_mode unshaded, depth_test_disabled, cull_disabled, shadows_disabled;
+uniform float fraction = 1.0;
+void fragment() {
+	vec2 uv = UV;
+	vec3 c = vec3(0.055,0.065,0.085);
+	if (uv.x>0.055 && uv.x<0.945 && uv.y>0.16 && uv.y<0.84) {
+		c = vec3(0.15,0.17,0.21);
+		if ((uv.x-0.055)/0.89 < fraction) {
+			c = mix(vec3(0.64,0.025,0.045),vec3(1.0,0.15,0.19),1.0-uv.y);
+		}
+	}
+	ALBEDO = c;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader=bar_shader
+	m.set_shader_parameter("fraction",1.0)
+	bar.material_override=m
+	bar.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(bar)
-	bar.position = Vector3(0,2.0 if giant else 1.32,-0.94 if giant else -0.82)
-	bar.rotation_degrees.x = -64.0
-	if giant: bar.scale = Vector3.ONE*1.3
-	bar_quad(bar,Vector2(1.36,0.25),Color("151820"))
-	var fill := bar_quad(bar,Vector2(1.24,0.15),Color("e8474f"))
-	fill.name = "Fill"
-	fill.position.z = 0.01
-	var shine := bar_quad(fill,Vector2(1.16,0.035),Color("ff8a87"))
-	shine.position = Vector3(0,0.04,0.01)
+	bar.position=Vector3(0,2.0 if giant else 1.32,-0.94 if giant else -0.82)
+	bar.rotation_degrees.x=-64.0
+	if giant: bar.scale=Vector3.ONE*1.3
 
 func update_enemy_health(body: CharacterBody3D) -> void:
-	var fill: MeshInstance3D = body.get_node("HealthBar/Fill")
-	var fraction := clampf(float(body.get_meta("hp"))/float(body.get_meta("max_hp")),0.0,1.0)
-	fill.scale.x = maxf(fraction,0.001)
-	fill.position.x = -0.62*(1.0-fraction)
-	fill.visible = fraction>0.0
+	var bar: MeshInstance3D=body.get_node("HealthBar")
+	var fraction:=clampf(float(body.get_meta("hp"))/float(body.get_meta("max_hp")),0.0,1.0)
+	var material: ShaderMaterial=bar.material_override
+	material.set_shader_parameter("fraction",fraction)
 
 func make_creature(pos: Vector3,kind: int) -> CharacterBody3D:
 	var body := CharacterBody3D.new()
@@ -674,14 +698,23 @@ func spawn_wave() -> void:
 		# Spawn in the nearby central lane, avoiding unreachable closed rooms.
 		p.x = rng.randf_range(-8,8)
 		p.z = clampf(player.position.z + (rng.randf_range(12,23) * (-1 if i%3 else 1)), -47,47)
+		var cell: Vector2i = systems.nearest_cell(p)
+		p = Vector3(cell.x,0,cell.y)
 		var kind := 4 if wave >= 3 and i == 0 else rng.randi_range(0,mini(wave+1,3))
 		if wave >= 2 and i%6 == 5: kind = 5
 		if wave==5 and i==0:
-			var boss := make_creature(p,4)
+			var boss_kind: int = [4,2,1,5,4][stage-1]
+			var boss := make_creature(p,boss_kind)
 			boss.set_meta("boss",true)
 			boss.set_meta("hp",420.0+stage*100.0)
 			boss.set_meta("max_hp",420.0+stage*100.0)
-			boss.get_node("Visual").scale *= 1.25
+			boss.get_node("Visual").scale *= 1.5
+			var boss_shape: CapsuleShape3D = boss.get_child(0).shape
+			boss_shape.radius = 1.0
+			boss_shape.height = 2.5
+			var boss_bar: MeshInstance3D = boss.get_node("HealthBar")
+			boss_bar.position = Vector3(0,2.1,-1.3)
+			boss_bar.scale = Vector3.ONE*1.55
 			enemies.append(boss)
 			systems.play("boss")
 		else:
@@ -810,7 +843,7 @@ func _physics_process(dt: float) -> void:
 	update_exploration(dt)
 	update_pickups(dt)
 	update_hazards(dt)
-	if hp>0 and cooldown<=0 and reload_time<=0 and ammo>0:
+	if hp>0 and mode=="run" and cooldown<=0 and reload_time<=0 and ammo>0:
 		var shot := auto_fire_target()
 		if not shot.is_empty():
 			fire_at(shot["direction"],shot["hit"])
@@ -819,6 +852,7 @@ func _physics_process(dt: float) -> void:
 		if effects[i][1]<=0:
 			effects[i][0].queue_free()
 			effects.remove_at(i)
+	if hp<=0 and mode=="run": finish(false)
 	if enemies.is_empty() and mode=="run":
 		if wave>=5: finish(true)
 		elif intermission<0:
@@ -831,7 +865,6 @@ func _physics_process(dt: float) -> void:
 				intermission = -1
 				wave += 1
 				spawn_wave()
-	if hp<=0 and mode=="run": finish(false)
 	hud.text = "HP %d  •  KILLS %d\nAMMO %d / %d    MED %d" % [maxi(0,int(hp)),kills,ammo,reserve,medkits]
 	hp_bar.max_value = max_hp
 	hp_bar.value = maxf(0.0,hp)
@@ -977,6 +1010,18 @@ func build_ui() -> void:
 	xp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	xp_bar.add_theme_stylebox_override("background",ui_style(Color("101b27"),Color("405267"),4))
 	xp_bar.add_theme_stylebox_override("fill",ui_style(Color("58b9fa"),Color("8bdbff"),4))
+	var pause_button := Button.new()
+	root.add_child(pause_button)
+	pause_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	pause_button.offset_left=-112
+	pause_button.offset_right=-18
+	pause_button.offset_top=92
+	pause_button.offset_bottom=148
+	pause_button.text="PAUSE"
+	pause_button.add_theme_font_size_override("font_size",19)
+	pause_button.add_theme_stylebox_override("normal",ui_style(Color("20364c"),Color("7d9cb4")))
+	pause_button.pressed.connect(show_pause)
+	action_buttons.append(pause_button)
 	make_pad(root,"MOVE",Vector2(0.0,1.0),Vector2(28,-205),Color("367b99"))
 	pads["MOVE"].hide()
 	make_pad(root,"AIM",Vector2(1.0,1.0),Vector2(-182,-205),Color("49758d"))
@@ -1244,11 +1289,7 @@ func start_stage(n: int) -> void:
 	build_hospital()
 	building_map=false
 	systems.rebuild_navigation(obstacles)
-	var weapon: Node3D = hero.get_node("Weapon")
-	weapon.scale = Vector3(0.72,0.80,0.68) if equipped==0 else (Vector3(1.38,1.28,1.18) if equipped==6 else Vector3.ONE)
-	if equipped>=3:
-		var emitter := sphere(weapon,Vector3(0,0.03,-0.60),Vector3(0.24,0.24,0.42),Color(str(WEAPONS[equipped]["color"])))
-		emitter.material_override = luminous(Color(str(WEAPONS[equipped]["color"])))
+	build_equipped_weapon()
 	overlay.hide()
 	mode="run"
 	systems.play("click")
@@ -1256,6 +1297,7 @@ func start_stage(n: int) -> void:
 	for side in [-1,1]:
 		for z in [-37,3,43]:
 			spawn_crate(Vector3(side*17,0,z))
+			spawn_breakable(Vector3(side*16,0,z-2),z==3)
 
 func show_result(win: bool) -> void:
 	var box := make_overlay()
@@ -1354,6 +1396,7 @@ func damage_number(pos: Vector3,amount: float) -> void:
 
 func explosion(pos: Vector3,amount: float,radius: float,tint: Color) -> void:
 	burst(pos,tint,12)
+	break_cover_near(pos,radius)
 	var ring := cylinder_prop(Vector3(pos.x,0.045,pos.z),radius,0.025,tint)
 	var material := StandardMaterial3D.new()
 	material.albedo_color=Color(tint,0.27)
@@ -1457,13 +1500,17 @@ func update_creatures(dt: float) -> void:
 		var distance := delta.length()
 		var d := delta.normalized()
 		var clear := clear_line(e.position,player.position)
-		if not clear:
-			if (index+int(ai_clock*12.0))%maxi(1,count)==0 or e.get_meta("route").size()==0:
+		var walkable: bool = systems.walk_clear(e.position,player.position)
+		var next_route := float(e.get_meta("next_route",0.0))-dt
+		if not walkable:
+			if next_route<=0.0:
 				e.set_meta("route",systems.route(e.position,player.position))
+				next_route=rng.randf_range(0.55,0.95)
 			var path: PackedVector3Array=e.get_meta("route")
 			while path.size()>0 and e.position.distance_to(path[0])<0.70: path.remove_at(0)
 			e.set_meta("route",path)
 			d=(path[0]-e.position).normalized() if path.size()>0 else Vector3.ZERO
+		e.set_meta("next_route",next_route)
 		var separation := Vector3.ZERO
 		for other in enemies:
 			if other==e: continue
@@ -1488,7 +1535,8 @@ func update_creatures(dt: float) -> void:
 			if boss and enemies.size()<28:
 				for n in range(2):
 					var p := e.position+Vector3((n*2-1)*1.8,0,0)
-					enemies.append(make_creature(p,0))
+					var cell: Vector2i=systems.nearest_cell(p)
+					enemies.append(make_creature(Vector3(cell.x,0,cell.y),0))
 				systems.play("boss",-17)
 			ability=rng.randf_range(3.3,5.7) if not boss else 2.8
 		e.set_meta("ability",ability)
@@ -1502,6 +1550,7 @@ func update_creatures(dt: float) -> void:
 		var visual: Node3D=e.get_node("Visual")
 		if d.length()>0.01: visual.rotation.y=atan2(-d.x,-d.z)
 		animate_legs(visual,e.velocity.length()>0.2)
+		if kind in [0,2]: visual.position.y = sin(clampf(rush/0.4,0.0,1.0)*PI)*0.65
 		if distance<1.45 and clear: hurt(dt*(17.0 if rush>0 else 9.0))
 
 func zone_room(side: int,z: int) -> void:
@@ -1534,6 +1583,8 @@ func spawn_crate(pos: Vector3) -> void:
 	destructibles.append(crate)
 
 func update_exploration(dt: float) -> void:
+	if dash_time>0.0:
+		break_cover_near(player.position,1.65)
 	for i in range(destructibles.size()-1,-1,-1):
 		var crate: Node3D=destructibles[i]
 		if player.position.distance_to(crate.position)<1.4:
@@ -1553,7 +1604,7 @@ func update_exploration(dt: float) -> void:
 			for gate in room_gates: gate.queue_free()
 			room_gates.clear()
 			gate_active=false
-			systems.rebuild_navigation(obstacles)
+			refresh_navigation()
 			run_credits+=25
 			arena_notice="ROOM SECURED  +25 CR"
 			notice_time=2.5
@@ -1575,10 +1626,8 @@ func update_exploration(dt: float) -> void:
 		return
 	var gate := block(self,Vector3(side*10,0.85,z+1.5),Vector3(0.45,1.7,5.0),Color("914448"),true)
 	room_gates.append(gate)
-	var nav_rects := obstacles.duplicate()
-	nav_rects.append(Rect2(Vector2(side*10-0.225,z-1),Vector2(0.45,5.0)))
-	systems.rebuild_navigation(nav_rects)
 	gate_active=true
+	refresh_navigation()
 	for n in range(3):
 		var p := Vector3(side*(19.0+n*0.9),0,z+1.8)
 		var guard := make_creature(p,n%3)
@@ -1587,3 +1636,83 @@ func update_exploration(dt: float) -> void:
 	arena_notice="AMBUSH  /  DEFEAT ROOM GUARDS"
 	notice_time=3.0
 	systems.play("boss")
+
+func show_pause() -> void:
+	if mode!="run": return
+	mode="pause"
+	var box:=make_overlay()
+	menu_label(box,"MISSION PAUSED",44,Color("78cde9"))
+	menu_button(box,"RESUME",resume_run,Color("68e3a6"),false,100)
+	menu_button(box,"RETURN TO COMMAND",func(): finish(false),Color("eac06b"),false,90)
+
+func resume_run() -> void:
+	overlay.hide()
+	mode="run"
+
+func build_equipped_weapon() -> void:
+	var gun: Node3D=hero.get_node("Weapon")
+	for child in gun.get_children():
+		gun.remove_child(child)
+		child.queue_free()
+	var metal:=Color("283745")
+	var trim:=Color("8495a2")
+	var grip:=Color("141c25")
+	var tint:=Color(str(WEAPONS[equipped]["color"]))
+	match equipped:
+		0:
+			block(gun,Vector3(0,0,-0.12),Vector3(0.22,0.22,0.44),metal)
+			block(gun,Vector3(0,-0.18,0.02),Vector3(0.14,0.34,0.17),grip)
+			block(gun,Vector3(0,0.09,-0.20),Vector3(0.20,0.08,0.50),trim)
+		1,2:
+			block(gun,Vector3(0,0,-0.10),Vector3(0.26,0.25,0.68),metal)
+			block(gun,Vector3(0,-0.18,-0.07),Vector3(0.16,0.31,0.22),grip)
+			block(gun,Vector3(0,0,-0.60),Vector3(0.15 if equipped==1 else 0.24,0.15,0.62),trim)
+			block(gun,Vector3(0,0.16,-0.14),Vector3(0.16,0.14,0.25),grip)
+		3,4,5,6:
+			block(gun,Vector3(0,0,-0.20),Vector3(0.32,0.30,0.82),metal)
+			block(gun,Vector3(0,-0.18,-0.05),Vector3(0.17,0.28,0.25),grip)
+			var barrel:=sphere(gun,Vector3(0,0,-0.66),Vector3(0.32 if equipped!=6 else 0.50,0.32 if equipped!=6 else 0.50,0.64),trim)
+			var core:=sphere(gun,Vector3(0,0,-0.92),Vector3(0.22,0.22,0.23),tint)
+			core.material_override=luminous(tint)
+			for side in [-1,1]:
+				var stripe:=block(gun,Vector3(side*0.17,0.07,-0.22),Vector3(0.035,0.10,0.42),tint)
+				stripe.material_override=luminous(tint)
+
+func spawn_breakable(pos: Vector3,glass: bool) -> void:
+	var size:=Vector3(1.15,1.15,0.42) if glass else Vector3(0.95,0.95,0.95)
+	var cover:=block(self,pos+Vector3.UP*size.y*0.5,size,Color("85b7ce") if glass else Color("88765a"),true)
+	if glass:
+		var m:=StandardMaterial3D.new()
+		m.albedo_color=Color(0.28,0.62,0.76,0.58)
+		m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.roughness=0.22
+		cover.material_override=m
+		block(cover,Vector3(0,size.y*0.5,0),Vector3(size.x+0.1,0.08,size.z+0.1),Color("547282"))
+	else:
+		for y in [-0.31,0.31]:
+			block(cover,Vector3(0,y,0),Vector3(size.x+0.03,0.1,size.z+0.03),Color("b29b72"))
+	var rect:=Rect2(Vector2(pos.x-size.x*0.5,pos.z-size.z*0.5),Vector2(size.x,size.z))
+	breakable_cover.append({"node":cover,"rect":rect,"glass":glass})
+	refresh_navigation()
+
+func refresh_navigation() -> void:
+	var all_rects: Array[Rect2]=obstacles.duplicate()
+	for obj in breakable_cover:
+		all_rects.append(obj["rect"])
+	for gate in room_gates:
+		all_rects.append(Rect2(Vector2(gate.position.x-0.225,gate.position.z-2.5),Vector2(0.45,5.0)))
+	systems.rebuild_navigation(all_rects)
+	for enemy in enemies: enemy.set_meta("next_route",0.0)
+
+func break_cover_near(pos: Vector3,radius: float) -> void:
+	var changed:=false
+	for i in range(breakable_cover.size()-1,-1,-1):
+		var obj: Dictionary=breakable_cover[i]
+		var cover: Node3D=obj["node"]
+		if cover.position.distance_to(pos)>radius: continue
+		burst(cover.position,Color("a4dff4") if obj["glass"] else Color("c6a26b"),9)
+		cover.queue_free()
+		breakable_cover.remove_at(i)
+		changed=true
+		systems.play("hit")
+	if changed: refresh_navigation()
