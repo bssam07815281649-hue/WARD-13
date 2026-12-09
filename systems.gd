@@ -77,8 +77,8 @@ func make_sample(key: String) -> AudioStreamWAV:
 		"click": duration=0.10; freq=780.0
 		"music": duration=8.0; rate=11025; family="music"
 	var count := int(rate*duration)
-	var signal := PackedFloat32Array()
-	signal.resize(count)
+	var waveform := PackedFloat32Array()
+	waveform.resize(count)
 	var smooth := 0.0
 	var low := 0.0
 	var phase := 0.0
@@ -145,14 +145,14 @@ func make_sample(key: String) -> AudioStreamWAV:
 		if family!="music":
 			var echo_a:=i-int(rate*0.047)
 			var echo_b:=i-int(rate*0.091)
-			if echo_a>=0: sample+=signal[echo_a]*0.13
-			if echo_b>=0: sample+=signal[echo_b]*0.06
-		signal[i]=clampf(sample*attack*end_fade,-1.2,1.2)
+			if echo_a>=0: sample+=waveform[echo_a]*0.13
+			if echo_b>=0: sample+=waveform[echo_b]*0.06
+		waveform[i]=clampf(sample*attack*end_fade,-1.2,1.2)
 		if i>0 and i%4096==0: await get_tree().process_frame
 	var data := PackedByteArray()
 	data.resize(count*2)
 	for i in range(count):
-		var sample:=tanh(signal[i]*1.5)*0.88
+		var sample:=tanh(waveform[i]*1.5)*0.88
 		data.encode_s16(i*2,int(sample*32767.0))
 		if i>0 and i%8192==0: await get_tree().process_frame
 	var wav := AudioStreamWAV.new()
