@@ -12,6 +12,7 @@ var muted := false
 var pending_samples: Array[String] = []
 var audio_ready := false
 var generating_audio := false
+var step_index := 0
 
 func setup_audio() -> void:
 	rng.randomize()
@@ -22,8 +23,15 @@ func setup_audio() -> void:
 		voices.append(voice)
 	music = AudioStreamPlayer.new()
 	add_child(music)
-	music.volume_db = -24.0
+	music.volume_db = -32.0
 	pending_samples.assign(["click","pistol","hit","collect","reload","footstep","kill","heal","dash","rifle","shotgun","flame","shock","laser","rocket","upgrade","boss","win","lose","poison","spider","scorpion","beast","mutant","music"])
+	for key in ["pistol","rifle","shotgun","ak","smg","rocket","reload","footstep","footstep2","footstep3"]:
+		var path := "res://assets/audio/"+key+".wav"
+		if ResourceLoader.exists(path):
+			var stream := load(path) as AudioStream
+			if stream != null:
+				samples[key]=stream
+				pending_samples.erase(key)
 	audio_ready = true
 	set_process(true)
 
@@ -167,12 +175,17 @@ func make_sample(key: String) -> AudioStreamWAV:
 
 func play(key: String, volume: float = -11.0) -> void:
 	if muted or voices.is_empty(): return
+	if key=="footstep":
+		step_index=(step_index+1)%3
+		var step: String=["footstep","footstep2","footstep3"][step_index]
+		if samples.has(step): key=step
+		else: return
 	if not samples.has(key): return
 	var voice: AudioStreamPlayer = voices[voice_index%voices.size()]
 	voice_index += 1
 	voice.stream = samples[key]
 	voice.volume_db = volume
-	voice.pitch_scale = rng.randf_range(0.88,1.12)
+	voice.pitch_scale = rng.randf_range(0.96,1.04)
 	voice.play()
 
 func set_muted(value: bool) -> void:
