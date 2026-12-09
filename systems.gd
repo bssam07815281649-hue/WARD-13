@@ -77,7 +77,7 @@ func make_sample(key: String) -> AudioStreamWAV:
 	signal.resize(count)
 	var smooth := 0.0
 	var low := 0.0
-		var phase := 0.0
+	var phase := 0.0
 	var notes := [55.0,55.0,65.406,49.0]
 	var melody := [1.0,1.5,2.0,1.2,1.0,1.5,1.8,1.5]
 	for i in range(count):
@@ -134,7 +134,7 @@ func make_sample(key: String) -> AudioStreamWAV:
 			_:
 				var step:=fmod(t,0.13)
 				var note_index:=mini(int(t/0.13),3)
-				var ratios: Array[float]=[1.0,1.25,1.5,2.0] if key!="lose" else [1.5,1.25,1.0,0.75]
+				var ratios: Array=[1.0,1.25,1.5,2.0] if key!="lose" else [1.5,1.25,1.0,0.75]
 				var f: float=freq*ratios[note_index]
 				sample=(sin(TAU*f*step)*0.55+sin(TAU*f*2.0*step)*0.13)*exp(-step*15.0)*exp(-t*1.7)
 		# Compact room reflections, with no additional audio bus dependencies.
