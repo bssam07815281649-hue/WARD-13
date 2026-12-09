@@ -45,14 +45,14 @@ const ZONES = ["HOSPITAL","RESEARCH LAB","SEWER NETWORK","CONTAINMENT BASE","REA
 const ZONE_COLORS = ["537995","35a9a6","77935a","9169a9","bf8345"]
 const WEAPONS = [
 	{"name":"P1911","sound":"pistol","damage":32.0,"delay":0.28,"mag":15,"range":15.0,"color":"ffc970","unlock":1,"desc":"Semi-auto sidearm"},
-	{"name":"AKM","sound":"ak","damage":30.0,"delay":0.14,"mag":30,"range":17.0,"color":"ffbd50","unlock":2,"desc":"Hard-hitting automatic rifle"},
+	{"name":"AKM","sound":"ak","damage":30.0,"delay":0.14,"mag":30,"range":17.0,"color":"ffbd50","unlock":1,"desc":"Hard-hitting automatic rifle"},
 	{"name":"S1897","sound":"shotgun","damage":24.0,"delay":0.62,"mag":8,"range":10.0,"color":"ffdf91","unlock":2,"desc":"Five-pellet spread"},
 	{"name":"UMP45","sound":"smg","damage":18.0,"delay":0.095,"mag":35,"range":12.0,"color":"ff9858","unlock":3,"desc":"Fast close-range automatic"},
 	{"name":"M416","sound":"rifle","damage":25.0,"delay":0.115,"mag":40,"range":18.0,"color":"5ad8ff","unlock":4,"desc":"Versatile automatic rifle"},
-	{"name":"AWM","sound":"rifle","damage":110.0,"delay":0.95,"mag":5,"range":22.0,"color":"b4d9ff","unlock":5,"desc":"Long-range penetrating shot"},
+	{"name":"AWM","sound":"sniper","damage":110.0,"delay":0.95,"mag":5,"range":22.0,"color":"b4d9ff","unlock":5,"desc":"Long-range penetrating shot"},
 	{"name":"ROCKET LAUNCHER","sound":"rocket","damage":95.0,"delay":0.85,"mag":5,"range":17.0,"color":"ffb257","unlock":5,"desc":"Explosive area damage"}
 ]
-var profile := {"credits":0,"unlocked":1,"equipped":0,"levels":[0,0,0,0,0,0,0],"best":0,"muted":false}
+var profile := {"credits":0,"unlocked":1,"equipped":1,"levels":[0,0,0,0,0,0,0],"best":0,"muted":false}
 var stage := 1
 var equipped := 0
 var mode := "menu"
@@ -94,6 +94,7 @@ var light: DirectionalLight3D
 var hero_model: Node3D
 var hero_animation: AnimationPlayer
 var menu_model: Node3D
+var menu_set: Node3D
 var menu_animation: AnimationPlayer
 var menu_phase := 0.0
 var shooting_pose := 0.0
@@ -286,6 +287,9 @@ void fragment() {
 	return m
 
 func plant(x: float,z: float) -> void:
+	if imported_prop("res://assets/models/plant.glb",self,Vector3(x,0,z),1.35)!=null:
+		block(self,Vector3(x,0.28,z),Vector3(0.62,0.56,0.62),Color("526479"),true).hide()
+		return
 	block(self,Vector3(x,0.28,z),Vector3(0.8,0.56,0.8),Color("8b9ca8"),true)
 	block(self,Vector3(x,0.57,z),Vector3(0.62,0.045,0.62),Color("463e34"))
 	for n in range(5):
@@ -690,9 +694,9 @@ func make_creature(pos: Vector3,kind: int) -> CharacterBody3D:
 	v.set_meta("creature",kind)
 	body.add_child(v)
 	match kind:
-		0: spider_model(v,0)
+		0: make_imported_spider(v,0)
 		1: scorpion_model(v)
-		2: spider_model(v,1)
+		2: make_imported_spider(v,1)
 		3: beast_model(v,false)
 		4: beast_model(v,true)
 		_: aberration_model(v)
@@ -711,6 +715,12 @@ func make_creature(pos: Vector3,kind: int) -> CharacterBody3D:
 	return body
 
 func animate_creature(v: Node3D,moving: bool) -> void:
+	if v.has_node("ImportedSpider"):
+		var model: Node3D=v.get_node("ImportedSpider")
+		var t:=float(Time.get_ticks_msec())*0.013+float(v.get_instance_id()%13)
+		model.rotation.z=sin(t)*0.055 if moving else 0.0
+		model.position.y=absf(sin(t))*0.07 if moving else 0.0
+		return
 	var phase := float(Time.get_ticks_msec())*0.014+float(v.get_instance_id()%19)*0.5
 	var n := 0
 	for child in v.get_children():
@@ -1364,7 +1374,7 @@ func show_menu() -> void:
 	box.modulate.a=0.0
 	var tween:=create_tween()
 	tween.tween_property(box,"modulate:a",1.0,0.45)
-	var pulse:=create_tween().set_loops()
+	var pulse:=play_button.create_tween().set_loops()
 	pulse.tween_property(play_button,"self_modulate",Color("c6ffe6"),0.85)
 	pulse.tween_property(play_button,"self_modulate",Color.WHITE,0.85)
 
@@ -1393,6 +1403,7 @@ func show_armory() -> void:
 		var locked := int(w["unlock"])>int(profile["unlocked"])
 		var level := int(profile["levels"][n])
 		menu_label(box,"%s   /   LV %d" % [w["name"],level+1],26,Color(str(w["color"])))
+		add_weapon_preview(box,n)
 		menu_label(box,str(w["desc"])+" • DMG %d • MAG %d" % [int(w["damage"]*(1.0+0.15*level)),w["mag"]],20,Color("b6c8dc"))
 		if locked:
 			menu_button(box,"UNLOCK IN SECTOR %d" % int(w["unlock"]),show_armory,Color("687789"),true,56)
@@ -1433,6 +1444,7 @@ func start_stage(n: int) -> void:
 	stage=n
 	menu_camera_active=false
 	if is_instance_valid(menu_model): menu_model.hide()
+	if is_instance_valid(menu_set): menu_set.hide()
 	player.show()
 	camera.size=24.0
 	camera.rotation_degrees=Vector3(-64,0,0)
@@ -1957,10 +1969,11 @@ func update_hero_animation(moving: bool) -> void:
 
 func prepare_menu_scene() -> void:
 	player.hide()
+	build_menu_set()
 	if not is_instance_valid(menu_model):
 		menu_model=load_soldier(self,int(profile["equipped"]))
 		if menu_model!=null:
-			menu_model.position=Vector3(0,0,36)
+			menu_model.position=Vector3(0,0.12,36)
 			menu_animation=model_animation(menu_model)
 			play_model_animation(menu_animation,"Idle_Shoot")
 	if is_instance_valid(menu_model):
@@ -1977,3 +1990,79 @@ func _process(delta: float) -> void:
 		menu_model.rotation.y=sin(menu_phase*0.42)*0.34
 		camera.position.x=sin(menu_phase*0.28)*0.18
 		camera.look_at(Vector3(0,1.05,36))
+
+func build_menu_set() -> void:
+	if is_instance_valid(menu_set):
+		menu_set.show()
+		return
+	menu_set=Node3D.new()
+	menu_set.name="CommandBay"
+	add_child(menu_set)
+	menu_set.position=Vector3(0,0,36)
+	var base:=block(menu_set,Vector3(0,-0.13,0),Vector3(9.0,0.25,8.0),Color("243b50"))
+	var backdrop:=block(menu_set,Vector3(0,2.0,-2.7),Vector3(9.0,4.3,0.24),Color("142636"))
+	for side in [-1,1]:
+		block(menu_set,Vector3(side*2.4,1.5,-1.65),Vector3(0.38,3.0,0.48),Color("3d596b"))
+		var beam:=block(menu_set,Vector3(side*2.16,1.55,-1.38),Vector3(0.06,2.85,0.06),Color("54c9f8"))
+		beam.material_override=luminous(Color("54c9f8"))
+		block(menu_set,Vector3(side*1.85,0.05,0.25),Vector3(0.14,0.025,3.5),Color("bb9349"))
+	var panel:=block(menu_set,Vector3(0,0.06,0.02),Vector3(2.7,0.12,2.1),Color("3c566d"))
+	var rim:=block(menu_set,Vector3(0,0.025,0.03),Vector3(2.95,0.06,2.35),Color("54c9f8"))
+	rim.material_override=luminous(Color("54c9f8"))
+	if is_instance_valid(menu_model): menu_model.position.y=0.12
+
+func add_weapon_preview(box: VBoxContainer, slot: int) -> void:
+	var name_str: String=["pistol","ak","shotgun","","rifle","",""][slot]
+	if name_str.is_empty(): return
+	var path: String="res://assets/models/"+name_str+".png"
+	if not ResourceLoader.exists(path): return
+	var tex:=load(path) as Texture2D
+	if tex==null: return
+	var view:=TextureRect.new()
+	box.add_child(view)
+	view.texture=tex
+	view.custom_minimum_size=Vector2(0,120)
+	view.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	view.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	view.mouse_filter=Control.MOUSE_FILTER_IGNORE
+
+func collect_model_bounds(node: Node, root: Node3D, boxes: Array[AABB]) -> void:
+	if node is MeshInstance3D:
+		var mesh_node:=node as MeshInstance3D
+		if mesh_node.mesh!=null:
+			var relative: Transform3D=root.global_transform.affine_inverse()*mesh_node.global_transform
+			boxes.append(relative*mesh_node.get_aabb())
+	for child in node.get_children(): collect_model_bounds(child,root,boxes)
+
+func imported_prop(path: String, parent: Node3D, pos: Vector3, height: float) -> Node3D:
+	if not ResourceLoader.exists(path): return null
+	var scene:=load(path) as PackedScene
+	if scene==null: return null
+	var model:=scene.instantiate() as Node3D
+	if model==null: return null
+	var wrapper:=Node3D.new()
+	parent.add_child(wrapper)
+	wrapper.add_child(model)
+	var boxes: Array[AABB]=[]
+	collect_model_bounds(model,wrapper,boxes)
+	if boxes.is_empty():
+		wrapper.queue_free()
+		return null
+	var bounds: AABB=boxes[0]
+	for n in range(1,boxes.size()): bounds=bounds.merge(boxes[n])
+	var factor:=height/maxf(0.01,bounds.size.y)
+	wrapper.scale=Vector3.ONE*factor
+	model.position-=Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
+	wrapper.position=pos
+	return wrapper
+
+func make_imported_spider(v: Node3D, variant: int) -> void:
+	var model:=imported_prop("res://assets/models/spider.glb",v,Vector3.ZERO,0.86 if variant==0 else 0.72)
+	if model==null:
+		spider_model(v,variant)
+		return
+	model.name="ImportedSpider"
+	model.rotation.y=PI
+	if variant==1:
+		var light_dot:=sphere(v,Vector3(0,0.78,0.30),Vector3(0.18,0.12,0.20),Color("b955f2"))
+		light_dot.material_override=luminous(Color("b955f2"))
