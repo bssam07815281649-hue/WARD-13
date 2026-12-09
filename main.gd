@@ -28,6 +28,7 @@ var action_buttons: Array[Button] = []
 var interface_root: Control
 var knobs: Dictionary = {}
 var hud: Label
+var hp_bar: ProgressBar
 var message: Label
 var stick: Control
 var restart: Button
@@ -47,7 +48,7 @@ func mat(c: Color) -> StandardMaterial3D:
 	if not materials.has(c):
 		var m := StandardMaterial3D.new()
 		m.albedo_color = c
-		m.roughness = 0.85
+		m.roughness = 0.62
 		materials[c] = m
 	return materials[c]
 
@@ -86,17 +87,19 @@ func _ready() -> void:
 	var world := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("c5ced5")
+	env.background_color = Color("263847")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color.WHITE
-	env.ambient_light_energy = 0.58
+	env.ambient_light_color = Color("e4efff")
+	env.ambient_light_energy = 0.72
 	world.environment = env
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	add_child(sun)
-	sun.rotation_degrees = Vector3(-65,-35,0)
-	sun.light_energy = 0.85
-	sun.shadow_enabled = false
+	sun.rotation_degrees = Vector3(-58,-40,0)
+	sun.light_color = Color("fff2df")
+	sun.light_energy = 0.78
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 42.0
 	build_hospital()
 	player = make_actor(false, Vector3(0,0,36))
 	hero = player.get_node("Visual")
@@ -111,45 +114,103 @@ func _ready() -> void:
 	aim_marker = block(self,Vector3.ZERO,Vector3(0.045,0.025,5.0),Color("e0b34b"))
 	spawn_wave()
 
-func wall(x: float, z: float, sx: float, sz: float) -> void:
-	block(self,Vector3(x,0.85,z),Vector3(sx,1.7,sz),Color("7b9ca9"),true)
-	block(self,Vector3(x,0.28,z),Vector3(sx+0.02,0.32,sz+0.02),Color("365f70"))
+# Shared low-cost emissive materials: no additional real-time lights.
+func luminous(c: Color) -> StandardMaterial3D:
+	var key := "emission_" + c.to_html()
+	if not materials.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = 0.8
+		m.roughness = 0.45
+		materials[key] = m
+	return materials[key]
 
-	block(self,Vector3(x,1.73,z),Vector3(sx+0.06,0.12,sz+0.06),Color("e7eff0"))
+func light_strip(pos: Vector3, size: Vector3, color: Color) -> void:
+	var lamp := block(self,pos,size,color)
+	lamp.material_override = luminous(color)
+
+func wall(x: float, z: float, sx: float, sz: float) -> void:
+	block(self,Vector3(x,0.85,z),Vector3(sx,1.7,sz),Color("879ba9"),true)
+	block(self,Vector3(x,0.16,z),Vector3(sx+0.035,0.28,sz+0.035),Color("344b5d"))
+	block(self,Vector3(x,0.43,z),Vector3(sx+0.045,0.075,sz+0.045),Color("b49b50"))
+	block(self,Vector3(x,1.48,z),Vector3(sx+0.06,0.22,sz+0.06),Color("315a76"))
+	block(self,Vector3(x,1.73,z),Vector3(sx+0.12,0.13,sz+0.12),Color("607c94"))
+	block(self,Vector3(x,1.81,z),Vector3(sx+0.065,0.035,sz+0.065),Color("a0b5c4"))
+
+func doorway_detail(x: float,z: float,side: int) -> void:
+	for edge in [-4.9,4.9]:
+		var pz: float = z+edge
+		block(self,Vector3(x,0.85,pz),Vector3(0.56,1.7,0.23),Color("344b5f"))
+		block(self,Vector3(x,1.73,pz),Vector3(0.65,0.18,0.34),Color("718fa5"))
+		light_strip(Vector3(x-side*0.32,1.2,pz),Vector3(0.075,0.28,0.16),Color("ff5256"))
+		for stripe in range(3):
+			var stripe_mesh := block(self,Vector3(x-side*0.64,0.048,pz+(stripe-1)*0.28),Vector3(0.52,0.012,0.10),Color("d4a632"))
+			stripe_mesh.rotation.y = deg_to_rad(35.0*side)
+	light_strip(Vector3(x-side*0.26,1.44,z-6.5),Vector3(0.08,0.10,1.8),Color("53c9f8"))
 
 func bed(x: float,z: float) -> void:
 	for dx in [-0.52,0.52]:
 		for dz in [-0.9,0.9]:
-			sphere(self,Vector3(x+dx,0.13,z+dz),Vector3(0.25,0.25,0.25),Color("34444d"))
-	block(self,Vector3(x,0.35,z),Vector3(1.25,0.7,2.4),Color("d4dbe0"),true)
-	block(self,Vector3(x,0.78,z),Vector3(1.16,0.22,2.2),Color("66a6e1"))
-	block(self,Vector3(x,0.94,z-0.75),Vector3(0.94,0.16,0.55),Color.WHITE)
-	block(self,Vector3(x,0.9,z-1.19),Vector3(1.3,0.65,0.12),Color("b5c4ce"))
-	block(self,Vector3(x+1.0,0.6,z-0.8),Vector3(0.5,1.2,0.5),Color("b3c2cc"),true)
-	block(self,Vector3(x+1.0,1.27,z-0.8),Vector3(0.55,0.35,0.35),Color("304c55"))
+			sphere(self,Vector3(x+dx,0.15,z+dz),Vector3(0.25,0.25,0.25),Color("283642"))
+	block(self,Vector3(x,0.35,z),Vector3(1.25,0.7,2.4),Color("95a8b8"),true)
+	block(self,Vector3(x,0.69,z),Vector3(1.20,0.14,2.22),Color("e4eaf0"))
+	block(self,Vector3(x,0.81,z+0.23),Vector3(1.13,0.18,1.62),Color("3176c2"))
+	block(self,Vector3(x,0.94,z-0.73),Vector3(0.94,0.18,0.55),Color("f5f6fa"))
+	for dz in [-1.19,1.19]:
+		block(self,Vector3(x,0.88,z+dz),Vector3(1.3,0.65,0.12),Color("c2d0d9"))
+	for dx in [-0.65,0.65]:
+		block(self,Vector3(x+dx,1.01,z+0.32),Vector3(0.06,0.07,1.1),Color("c7d4dc"))
+	block(self,Vector3(x+1.0,0.6,z-0.8),Vector3(0.5,1.2,0.5),Color("8b9eac"),true)
+	block(self,Vector3(x+1.0,1.27,z-0.8),Vector3(0.60,0.4,0.38),Color("213340"))
+	light_strip(Vector3(x+1.0,1.48,z-0.8),Vector3(0.48,0.025,0.26),Color("307d70"))
+	for n in range(3):
+		light_strip(Vector3(x+0.86+n*0.14,1.50,z-0.8),Vector3(0.055,0.015,0.11+0.04*(n%2)),Color("87f7b1"))
+
+func floor_material() -> ShaderMaterial:
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+varying vec3 world_pos;
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	vec2 p = world_pos.xz;
+	vec2 cell = floor(p / 2.0);
+	vec2 uv = fract(p / 2.0);
+	float variation = fract(sin(dot(cell, vec2(12.9898,78.233))) * 43758.5453);
+	vec3 base = mix(vec3(0.34,0.40,0.46),vec3(0.49,0.55,0.60),variation*0.65);
+	float grout = smoothstep(0.005,0.022,min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y)));
+	base = mix(vec3(0.22,0.28,0.32),base,grout);
+	// Stylized baked ceiling-light reflections, inexpensive on mobile.
+	vec2 q = fract((p + vec2(2.0,0.0))/vec2(8.0,10.0))-0.5;
+	float reflection = exp(-abs(q.x)*20.0-abs(q.y)*13.0);
+	ALBEDO = base + vec3(0.23,0.31,0.38)*reflection;
+	ROUGHNESS = 0.32;
+	METALLIC = 0.06;
+	SPECULAR = 0.45;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = shader
+	return m
+
+func plant(x: float,z: float) -> void:
+	block(self,Vector3(x,0.28,z),Vector3(0.8,0.56,0.8),Color("8b9ca8"),true)
+	block(self,Vector3(x,0.57,z),Vector3(0.62,0.045,0.62),Color("463e34"))
+	for n in range(5):
+		var angle := float(n)*TAU/5.0
+		var leaf := sphere(self,Vector3(x+cos(angle)*0.24,0.84,z+sin(angle)*0.24),Vector3(0.30,0.73,0.26),Color("427e41") if n%2 else Color("70a64b"))
+		leaf.rotation = Vector3(sin(angle)*0.55,0,-cos(angle)*0.55)
+	sphere(self,Vector3(x,1.05,z),Vector3(0.27,0.70,0.26),Color("639a47"))
 
 func build_hospital() -> void:
 	block(self,Vector3(0,-0.17,0),Vector3(48,0.3,100),Color("a9a49b"),true)
-	# Large interconnected wards and central corridor; tile grid is batched into one mesh.
-	var tiles := MultiMeshInstance3D.new()
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	var tile := BoxMesh.new()
-	tile.size = Vector3(1.985,0.035,1.985)
-	mm.mesh = tile
-	mm.instance_count = 24*50
-	var idx := 0
-	for x in range(24):
-		for z in range(50):
-			mm.set_instance_transform(idx,Transform3D(Basis.IDENTITY,Vector3(-23+x*2,0.015,-49+z*2)))
-			mm.set_instance_color(idx,Color("c4cdd1") if (x+z)%4 else Color("b4c0c5"))
-			idx += 1
-	var tm := StandardMaterial3D.new()
-	tm.vertex_color_use_as_albedo = true
-	tiles.material_override = tm
-	tiles.multimesh = mm
-	add_child(tiles)
+	# One continuous shader-driven floor, no per-tile draw calls.
+	var floor_visual := block(self,Vector3(0,0.012,0),Vector3(47.5,0.035,99.5),Color("8a9aa7"))
+	floor_visual.material_override = floor_material()
 	wall(-24,0,0.5,100)
 	wall(24,0,0.5,100)
 	wall(0,-50,48,0.5)
@@ -164,7 +225,7 @@ func build_hospital() -> void:
 			bed(side*20,z+5)
 			spawn_points.append(Vector3(side*17,0,z+1))
 			block(self,Vector3(side*12,0.6,z+6),Vector3(0.9,1.2,1.1),Color("a6c7d5"),true)
-			block(self,Vector3(side*10,1.45,z-1),Vector3(0.5,0.3,1.5),Color("d45a60"))
+			doorway_detail(x,z+0.5,side)
 		spawn_points.append(Vector3(0,0,z))
 	# Large central reception islands and clearly marked cross.
 	for z in [-30,10]:
@@ -177,11 +238,12 @@ func build_hospital() -> void:
 	for side in [-1,1]:
 		for z in [-35,-15,5,25,45]:
 			var px: float = side*8.5
-			block(self,Vector3(px,0.33,z),Vector3(0.8,0.66,0.8),Color("dce3e4"),true)
-			sphere(self,Vector3(px,0.88,z),Vector3(0.9,1.15,0.9),Color("45865b"))
-			block(self,Vector3(side*13,0.65,z+2),Vector3(1.5,1.3,0.65),Color("bdcbd0"),true)
+			plant(px,z)
+			block(self,Vector3(side*13,0.65,z+2),Vector3(1.5,1.3,0.65),Color("8c9dab"),true)
+			block(self,Vector3(side*13,1.32,z+2),Vector3(1.55,0.08,0.7),Color("c4d1db"))
 			for shelf in [0.45,0.9]:
 				block(self,Vector3(side*13, shelf,z+2.34),Vector3(1.35,0.06,0.05),Color("526a75"))
+				block(self,Vector3(side*13,shelf+0.13,z+2.37),Vector3(0.32,0.05,0.05),Color("d4e1e8"))
 
 func make_actor(is_enemy: bool, pos: Vector3, kind := 0) -> CharacterBody3D:
 	var body := CharacterBody3D.new()
@@ -352,6 +414,7 @@ func _physics_process(dt: float) -> void:
 				spawn_wave()
 	if hp<=0: finish(false)
 	hud.text = "HP %d   •   KILLS %d\nAMMO %d / %d    MED %d" % [maxi(0,int(hp)),kills,ammo,reserve,medkits]
+	hp_bar.value = maxf(0.0,hp)
 
 func animate_legs(v: Node3D, moving: bool) -> void:
 	var swing := sin(Time.get_ticks_msec()*0.013)*0.14 if moving else 0.0
@@ -371,6 +434,26 @@ func finish(win: bool) -> void:
 	message.text = "MISSION COMPLETE" if win else "MISSION FAILED"
 	restart.show()
 
+func ui_style(fill: Color, edge: Color, radius: int = 12) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.border_color = edge
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(radius)
+	style.shadow_color = Color(0.04,0.08,0.12,0.38)
+	style.shadow_size = 5
+	style.shadow_offset = Vector2(0,3)
+	return style
+
+func hud_panel(root: Control, pos: Vector2, dimensions: Vector2, fill: Color, edge: Color) -> Panel:
+	var p := Panel.new()
+	root.add_child(p)
+	p.position = pos
+	p.size = dimensions
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel",ui_style(fill,edge))
+	return p
+
 func build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -380,18 +463,34 @@ func build_ui() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	interface_root = root
+	var stats := hud_panel(root,Vector2(18,20),Vector2(340,96),Color("172b3be8"),Color("4e90aa"))
 	hud = Label.new()
-	root.add_child(hud)
-	hud.position = Vector2(24,24)
+	stats.add_child(hud)
+	hud.position = Vector2(13,7)
 	hud.layout_direction = Control.LAYOUT_DIRECTION_LTR
-	hud.add_theme_font_size_override("font_size",26)
-	hud.add_theme_color_override("font_color",Color("243c4e"))
+	hud.add_theme_font_size_override("font_size",22)
+	hud.add_theme_color_override("font_color",Color("f4f7fa"))
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_bar = ProgressBar.new()
+	stats.add_child(hp_bar)
+	hp_bar.position = Vector2(13,72)
+	hp_bar.size = Vector2(314,12)
+	hp_bar.max_value = 100.0
+	hp_bar.value = 100.0
+	hp_bar.show_percentage = false
+	hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_bar.add_theme_stylebox_override("background",ui_style(Color("101b27"),Color("405267"),5))
+	hp_bar.add_theme_stylebox_override("fill",ui_style(Color("6aca59"),Color("8bf17a"),5))
+	var wave_panel := hud_panel(root,Vector2(18,125),Vector2(340,48),Color("81333bea"),Color("e26a65"))
 	message = Label.new()
-	root.add_child(message)
-	message.position = Vector2(24,102)
+	wave_panel.add_child(message)
+	message.position = Vector2(10,4)
+	message.size = Vector2(320,40)
+	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message.layout_direction = Control.LAYOUT_DIRECTION_LTR
-	message.add_theme_font_size_override("font_size",30)
-	message.add_theme_color_override("font_color",Color("b44e52"))
+	message.add_theme_font_size_override("font_size",22)
+	message.add_theme_color_override("font_color",Color.WHITE)
+	message.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var controls := HBoxContainer.new()
 	root.add_child(controls)
 	controls.layout_direction = Control.LAYOUT_DIRECTION_LTR
@@ -405,6 +504,11 @@ func build_ui() -> void:
 		b.text = item
 		b.custom_minimum_size = Vector2(94,54)
 		b.add_theme_font_size_override("font_size",20)
+		var edge := Color("83cb69") if item == "HEAL" else (Color("e9bc56") if item == "DASH" else Color("54b9ec"))
+		b.add_theme_stylebox_override("normal",ui_style(Color("1c2c3de8"),edge))
+		b.add_theme_stylebox_override("pressed",ui_style(edge.darkened(0.55),edge.lightened(0.25)))
+		b.add_theme_stylebox_override("hover",ui_style(Color("2d4050"),edge))
+		b.add_theme_color_override("font_color",Color.WHITE)
 		controls.add_child(b)
 		action_buttons.append(b)
 		if item == "HEAL": b.pressed.connect(heal)
@@ -437,10 +541,12 @@ func make_pad(root: Control, title: String, anchor: Vector2, offset: Vector2, co
 	panel.offset_bottom = offset.y+150
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(color,0.45)
+	style.bg_color = Color("9e3329d9") if title == "FIRE" else Color("233f5a85")
 	style.set_corner_radius_all(75)
-	style.set_border_width_all(3)
-	style.border_color = Color(color,0.9)
+	style.set_border_width_all(4)
+	style.border_color = Color("ff9868") if title == "FIRE" else Color("bdcdd9b5")
+	style.shadow_color = Color("ef573a85") if title == "FIRE" else Color("12223755")
+	style.shadow_size = 9
 	panel.add_theme_stylebox_override("panel",style)
 	var knob := Panel.new()
 	panel.add_child(knob)
@@ -448,8 +554,10 @@ func make_pad(root: Control, title: String, anchor: Vector2, offset: Vector2, co
 	knob.position = Vector2(46,46)
 	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ks := StyleBoxFlat.new()
-	ks.bg_color = Color(color,0.85)
+	ks.bg_color = Color("f07747") if title == "FIRE" else Color("506e8a")
 	ks.set_corner_radius_all(29)
+	ks.set_border_width_all(2)
+	ks.border_color = Color("ffc19c") if title == "FIRE" else Color("92afc5")
 	knob.add_theme_stylebox_override("panel",ks)
 	var label := Label.new()
 	panel.add_child(label)
@@ -458,6 +566,9 @@ func make_pad(root: Control, title: String, anchor: Vector2, offset: Vector2, co
 	label.size = Vector2(150,30)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size",20)
+	label.add_theme_color_override("font_color",Color.WHITE)
+	label.add_theme_color_override("font_shadow_color",Color("1a2435"))
+	label.add_theme_constant_override("shadow_offset_y",2)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pads[title] = panel
 	knobs[title] = knob
