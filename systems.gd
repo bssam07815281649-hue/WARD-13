@@ -27,7 +27,7 @@ func setup_audio() -> void:
 	music.volume_db = -32.0
 	pending_samples.assign(["click","hit","collect","kill","heal","dash","upgrade","boss","win","lose","poison","spider","scorpion","beast","mutant","music"])
 	for key in ["pistol","rifle","shotgun","ak","smg","rocket","reload","sniper","footstep","footstep2","footstep3"]:
-		var path := "res://assets/audio/"+key+".wav"
+		var path: String = "res://assets/audio/" + str(key) + ".wav"
 		if ResourceLoader.exists(path):
 			var stream := load(path) as AudioStream
 			if stream != null:
