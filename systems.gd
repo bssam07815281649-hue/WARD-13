@@ -12,7 +12,8 @@ var muted := false
 var pending_samples: Array[String] = []
 var audio_ready := false
 var generating_audio := false
-var step_index := 0
+var step_index := -1
+var step_keys: Array[String] = []
 
 func setup_audio() -> void:
 	rng.randomize()
@@ -24,7 +25,7 @@ func setup_audio() -> void:
 	music = AudioStreamPlayer.new()
 	add_child(music)
 	music.volume_db = -32.0
-	pending_samples.assign(["click","pistol","hit","collect","reload","footstep","kill","heal","dash","rifle","shotgun","flame","shock","laser","rocket","upgrade","boss","win","lose","poison","spider","scorpion","beast","mutant","music"])
+	pending_samples.assign(["click","hit","collect","kill","heal","dash","upgrade","boss","win","lose","poison","spider","scorpion","beast","mutant","music"])
 	for key in ["pistol","rifle","shotgun","ak","smg","rocket","reload","sniper","footstep","footstep2","footstep3"]:
 		var path := "res://assets/audio/"+key+".wav"
 		if ResourceLoader.exists(path):
@@ -32,11 +33,10 @@ func setup_audio() -> void:
 			if stream != null:
 				samples[key]=stream
 				pending_samples.erase(key)
-	for n in range(3):
-		var path := "res://assets/audio/concrete%d.ogg" % n
-		if ResourceLoader.exists(path):
-			var stream := load(path) as AudioStream
-			if stream!=null: samples["concrete%d" % n]=stream
+	for key in ["footstep","footstep2","footstep3"]:
+		if samples.has(key): step_keys.append(key)
+	# Do not substitute impact effects or synthesized thumps for footsteps.
+	if step_keys.is_empty(): print("WARD13: recorded footsteps unavailable")
 	audio_ready = true
 	set_process(true)
 
@@ -181,17 +181,23 @@ func make_sample(key: String) -> AudioStreamWAV:
 func play(key: String, volume: float = -11.0) -> void:
 	if muted or voices.is_empty(): return
 	if key=="footstep":
-		step_index=(step_index+1)%3
-		var step := "concrete%d" % step_index
-		if not samples.has(step): step=["footstep","footstep2","footstep3"][step_index]
-		if samples.has(step): key=step
-		else: return
+		if step_keys.is_empty(): return
+		var next_index:=rng.randi_range(0,step_keys.size()-1)
+		if next_index==step_index and step_keys.size()>1: next_index=(next_index+1)%step_keys.size()
+		step_index=next_index
+		key=step_keys[step_index]
+		volume=minf(volume,-28.0)
 	if not samples.has(key): return
 	var voice: AudioStreamPlayer = voices[voice_index%voices.size()]
-	voice_index += 1
+	# Keep the recorded footsteps isolated from gunfire and UI playback.
+	if key.begins_with("footstep"):
+		voice=voices[0]
+	else:
+		voice=voices[1+voice_index%(voices.size()-1)]
+		voice_index += 1
 	voice.stream = samples[key]
-	voice.volume_db = volume if not key.begins_with("concrete") else minf(volume,-27.0)
-	voice.pitch_scale = rng.randf_range(0.96,1.04)
+	voice.volume_db = volume
+	voice.pitch_scale = rng.randf_range(0.97,1.03)
 	voice.play()
 
 func set_muted(value: bool) -> void:
