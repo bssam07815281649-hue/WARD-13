@@ -42,7 +42,6 @@ var aim_yaw := 0.0
 var target_yaw := 0.0
 var fire_queued := false
 var aim_assist_angle := 0.16
-var aim_marker: MeshInstance3D
 var spawn_points: Array[Vector3] = []
 var effects: Array = []
 
@@ -117,7 +116,6 @@ func _ready() -> void:
 	camera.position = player.position + Vector3(0,35,17.07)
 	camera.rotation_degrees = Vector3(-64,0,0)
 	build_ui()
-	aim_marker = block(self,Vector3.ZERO,Vector3(0.045,0.025,5.0),Color("e0b34b"))
 	spawn_wave()
 
 # Shared low-cost emissive materials: no additional real-time lights.
@@ -285,6 +283,7 @@ void fragment() {
 	shadow.position = Vector3(0,0.04,0.10)
 
 func make_actor(is_enemy: bool, pos: Vector3, kind := 0) -> CharacterBody3D:
+	if is_enemy: return make_creature(pos,kind)
 	var body := CharacterBody3D.new()
 	body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
 	body.collision_layer = 2 if is_enemy else 4
@@ -364,6 +363,194 @@ func make_actor(is_enemy: bool, pos: Vector3, kind := 0) -> CharacterBody3D:
 	actor_shadow(body,0.99 if kind == 2 else 0.72)
 	return body
 
+# Creature art: shared low-poly rounded segments, animated joints and visible health.
+func segment(parent: Node3D, a: Vector3, b: Vector3, width: float, color: Color) -> MeshInstance3D:
+	var delta := b-a
+	var m := sphere(parent,(a+b)*0.5,Vector3(width,delta.length()+width*0.42,width),color)
+	if delta.length()>0.001:
+		m.basis = Basis(Quaternion(Vector3.UP,delta.normalized())).scaled_local(Vector3(width,delta.length()+width*0.42,width))
+	return m
+
+func creature_eyes(v: Node3D, y: float,z: float, spacing: float,color: Color) -> void:
+	for side in [-1,1]:
+		var eye := sphere(v,Vector3(side*spacing,y,z),Vector3(0.15,0.12,0.12),color)
+		eye.material_override = luminous(color)
+
+func insect_legs(v: Node3D, color: Color, wide: float, tall: float) -> void:
+	for side in [-1,1]:
+		for n in range(4):
+			var pivot := Node3D.new()
+			pivot.name = "Step_%d_%d" % [side,n]
+			v.add_child(pivot)
+			pivot.position = Vector3(side*0.30,0.49,0.36-n*0.25)
+			var knee := Vector3(side*wide*0.67,tall,(1.5-n)*0.23)
+			var foot := Vector3(side*wide,-0.43,(1.5-n)*0.37)
+			segment(pivot,Vector3.ZERO,knee,0.15,color)
+			segment(pivot,knee,foot,0.11,color)
+			sphere(pivot,knee,Vector3(0.18,0.18,0.18),color)
+
+func spider_model(v: Node3D, variant: int) -> void:
+	var shell := Color("292b36") if variant == 0 else Color("663692")
+	var accent := Color("dba635") if variant == 0 else Color("c08aff")
+	insect_legs(v,shell,0.83,0.28)
+	sphere(v,Vector3(0,0.62,0.37),Vector3(0.95,0.81,1.23),shell)
+	sphere(v,Vector3(0,0.58,-0.28),Vector3(0.68,0.59,0.74),shell)
+	for side in [-1,1]:
+		rounded(v,Vector3(side*0.23,0.98,0.40),Vector3(0.15,0.07,0.82),accent)
+		segment(v,Vector3(side*0.16,0.46,-0.55),Vector3(side*0.29,0.25,-0.80),0.16,shell)
+	creature_eyes(v,0.76,-0.59,0.16,accent)
+
+func scorpion_model(v: Node3D) -> void:
+	var armor := Color("70402d")
+	var trim := Color("c78242")
+	insect_legs(v,armor,0.69,0.10)
+	for n in range(4):
+		sphere(v,Vector3(0,0.48,0.50-n*0.25),Vector3(0.72-0.065*n,0.47,0.46),armor if n%2 else trim)
+	for side in [-1,1]:
+		segment(v,Vector3(side*0.25,0.48,-0.36),Vector3(side*0.63,0.43,-0.78),0.22,armor)
+		sphere(v,Vector3(side*0.65,0.43,-0.82),Vector3(0.42,0.33,0.45),trim)
+		for claw in [-1,1]:
+			segment(v,Vector3(side*0.65+claw*0.13,0.43,-0.93),Vector3(side*0.65+claw*0.20,0.37,-1.26),0.17,armor)
+	var tail := Node3D.new()
+	tail.name = "Tail"
+	v.add_child(tail)
+	tail.position = Vector3(0,0.48,0.66)
+	var last := Vector3.ZERO
+	for n in range(1,7):
+		var t := float(n)*0.39
+		var p := Vector3(0,sin(t)*0.88, sin(t)*0.45+cos(t)*0.58-0.58)
+		segment(tail,last,p,0.28-float(n)*0.019,trim if n%2==0 else armor)
+		sphere(tail,p,Vector3.ONE*(0.26-float(n)*0.018),armor)
+		last = p
+	segment(tail,last,last+Vector3(0,-0.21,-0.20),0.15,Color("e06443"))
+	creature_eyes(v,0.66,-0.48,0.13,Color("f8a43b"))
+
+func beast_model(v: Node3D, giant: bool) -> void:
+	var skin := Color("817e79") if giant else Color("71555c")
+	var spike := Color("a84742")
+	sphere(v,Vector3(0,0.88,0.21),Vector3(0.92,0.90,1.49),skin)
+	sphere(v,Vector3(0,0.80,-0.62),Vector3(0.67,0.60,0.76),skin)
+	sphere(v,Vector3(0,0.64,-0.95),Vector3(0.47,0.26,0.42),Color("3e3034"))
+	creature_eyes(v,0.99,-0.90,0.22,Color("ff7452"))
+	for n in range(5):
+		segment(v,Vector3(0,1.16,0.68-n*0.24),Vector3(0,1.48,0.75-n*0.24),0.19,spike)
+	for side in [-1,1]:
+		for n in range(2):
+			var pivot := Node3D.new()
+			pivot.name = "Step_%d_%d" % [side,n]
+			v.add_child(pivot)
+			pivot.position = Vector3(side*0.42,0.82,0.52-n*1.03)
+			segment(pivot,Vector3.ZERO,Vector3(side*0.16,-0.39,0.11),0.33,skin)
+			segment(pivot,Vector3(side*0.16,-0.39,0.11),Vector3(side*0.23,-0.69,-0.18),0.24,skin)
+			sphere(pivot,Vector3(side*0.23,-0.70,-0.26),Vector3(0.32,0.18,0.48),Color("463338"))
+	segment(v,Vector3(0,0.65,0.76),Vector3(0,0.39,1.36),0.23,skin)
+	if giant:
+		v.scale = Vector3.ONE*1.6
+
+func aberration_model(v: Node3D) -> void:
+	var skin := Color("829054")
+	var dark := Color("684245")
+	sphere(v,Vector3(0,0.73,0),Vector3(1.25,1.16,1.27),skin)
+	for n in range(8):
+		var a := TAU*float(n)/8.0
+		var pivot := Node3D.new()
+		pivot.name = "Step_1_%d" % n
+		v.add_child(pivot)
+		pivot.position = Vector3(cos(a)*0.41,0.45,sin(a)*0.41)
+		segment(pivot,Vector3.ZERO,Vector3(cos(a)*0.38,-0.28,sin(a)*0.38),0.15,dark)
+		segment(pivot,Vector3(cos(a)*0.38,-0.28,sin(a)*0.38),Vector3(cos(a)*0.60,-0.38,sin(a)*0.60),0.10,dark)
+		var spot := sphere(v,Vector3(cos(a)*0.43,0.93,sin(a)*0.43),Vector3(0.21,0.19,0.21),Color("c0dc64"))
+		spot.material_override = luminous(Color("b8d95e"))
+	creature_eyes(v,0.91,-0.55,0.20,Color("f5dd5c"))
+
+func bar_quad(parent: Node3D, size: Vector2,color: Color) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	var key := "bar_"+str(size)
+	if not mesh_cache.has(key):
+		var q := QuadMesh.new()
+		q.size = size
+		mesh_cache[key] = q
+	m.mesh = mesh_cache[key]
+	var mk := "bar_mat_"+color.to_html()
+	if not materials.has(mk):
+		var material := StandardMaterial3D.new()
+		material.albedo_color = color
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.no_depth_test = true
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		materials[mk] = material
+	m.material_override = materials[mk]
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(m)
+	return m
+
+func make_enemy_health(body: CharacterBody3D, giant: bool) -> void:
+	var bar := Node3D.new()
+	bar.name = "HealthBar"
+	body.add_child(bar)
+	bar.position = Vector3(0,2.0 if giant else 1.32,-0.94 if giant else -0.82)
+	bar.rotation_degrees.x = -64.0
+	if giant: bar.scale = Vector3.ONE*1.3
+	bar_quad(bar,Vector2(1.36,0.25),Color("151820"))
+	var fill := bar_quad(bar,Vector2(1.24,0.15),Color("e8474f"))
+	fill.name = "Fill"
+	fill.position.z = 0.01
+	var shine := bar_quad(fill,Vector2(1.16,0.035),Color("ff8a87"))
+	shine.position = Vector3(0,0.04,0.01)
+
+func update_enemy_health(body: CharacterBody3D) -> void:
+	var fill: MeshInstance3D = body.get_node("HealthBar/Fill")
+	var fraction := clampf(float(body.get_meta("hp"))/float(body.get_meta("max_hp")),0.0,1.0)
+	fill.scale.x = maxf(fraction,0.001)
+	fill.position.x = -0.62*(1.0-fraction)
+	fill.visible = fraction>0.0
+
+func make_creature(pos: Vector3,kind: int) -> CharacterBody3D:
+	var body := CharacterBody3D.new()
+	body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	body.collision_layer = 2
+	body.collision_mask = 1 | 2 | 4
+	add_child(body)
+	body.position = pos
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.90 if kind==4 else 0.57
+	cap.height = 2.4 if kind==4 else 1.7
+	col.shape = cap
+	col.position.y = 0.85
+	body.add_child(col)
+	var v := Node3D.new()
+	v.name = "Visual"
+	v.set_meta("creature",kind)
+	body.add_child(v)
+	match kind:
+		0: spider_model(v,0)
+		1: scorpion_model(v)
+		2: spider_model(v,1)
+		3: beast_model(v,false)
+		4: beast_model(v,true)
+		_: aberration_model(v)
+	var health_values := [60.0,85.0,45.0,100.0,180.0,75.0]
+	var speeds := [3.8,2.8,5.0,3.4,2.0,3.0]
+	body.set_meta("hp",health_values[kind])
+	body.set_meta("max_hp",health_values[kind])
+	body.set_meta("speed",speeds[kind])
+	body.set_meta("kind",kind)
+	actor_shadow(body,1.24 if kind==4 else 0.93)
+	make_enemy_health(body,kind==4)
+	return body
+
+func animate_creature(v: Node3D,moving: bool) -> void:
+	var phase := float(Time.get_ticks_msec())*0.014+float(v.get_instance_id()%19)*0.5
+	var n := 0
+	for child in v.get_children():
+		if child is Node3D and String(child.name).begins_with("Step_"):
+			child.rotation.y = sin(phase+float(n)*PI)*0.26 if moving else 0.0
+			child.rotation.x = cos(phase+float(n)*PI)*0.12 if moving else 0.0
+			n += 1
+	if v.has_node("Tail"):
+		v.get_node("Tail").rotation.z = sin(phase*0.37)*0.13
+
 func spawn_wave() -> void:
 	message.text = "WAVE %d / 5" % wave
 	for i in range(5+wave*4):
@@ -371,7 +558,8 @@ func spawn_wave() -> void:
 		# Spawn in the nearby central lane, avoiding unreachable closed rooms.
 		p.x = rng.randf_range(-8,8)
 		p.z = clampf(player.position.z + (rng.randf_range(12,23) * (-1 if i%3 else 1)), -47,47)
-		var kind := 2 if wave >= 3 and i == 0 else (1 if i%4 == 0 else 0)
+		var kind := 4 if wave >= 3 and i == 0 else rng.randi_range(0,mini(wave+1,3))
+		if wave >= 2 and i%6 == 5: kind = 5
 		enemies.append(make_actor(true,p,kind))
 
 func clear_line(a: Vector3,b: Vector3) -> bool:
@@ -424,6 +612,7 @@ func fire_at() -> void:
 		effects.append([spark,0.10])
 	var health: float = target.get_meta("hp")-30.0
 	target.set_meta("hp",health)
+	update_enemy_health(target)
 	if health <= 0:
 		enemies.erase(target)
 		target.queue_free()
@@ -444,8 +633,6 @@ func _physics_process(dt: float) -> void:
 	facing = Vector3(-sin(aim_yaw),0,-cos(aim_yaw))
 	var shown_direction := assisted_direction() if firing else facing
 	hero.rotation.y = atan2(-shown_direction.x,-shown_direction.z)
-	aim_marker.position = player.position+Vector3(0,0.065,0)+shown_direction*3.6
-	aim_marker.rotation.y = hero.rotation.y
 	animate_legs(hero,dir.length()>0.05)
 	# Fixed overhead camera: follows only player translation, never aim input.
 	camera.position = player.position + Vector3(0,35,17.07)
@@ -491,6 +678,9 @@ func _physics_process(dt: float) -> void:
 	hp_bar.value = maxf(0.0,hp)
 
 func animate_legs(v: Node3D, moving: bool) -> void:
+	if v.has_meta("creature"):
+		animate_creature(v,moving)
+		return
 	var phase := Time.get_ticks_msec()*0.013 + float(v.get_instance_id()%13)*0.4
 	var swing := sin(phase)*0.55 if moving else 0.0
 	var left: Node3D = v.get_node("LegL")
