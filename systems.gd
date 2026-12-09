@@ -9,6 +9,8 @@ var music: AudioStreamPlayer
 var voice_index := 0
 var rng := RandomNumberGenerator.new()
 var muted := false
+var pending_samples: Array[String] = []
+var audio_ready := false
 
 func setup_audio() -> void:
 	rng.randomize()
@@ -17,16 +19,27 @@ func setup_audio() -> void:
 		add_child(voice)
 		voice.volume_db = -11.0
 		voices.append(voice)
-	for key in ["pistol","rifle","shotgun","flame","shock","laser","rocket","hit","kill","collect","upgrade","reload","heal","dash","boss","win","lose","click","poison","spider","scorpion","beast","mutant","footstep"]:
-		samples[key] = make_sample(key)
 	music = AudioStreamPlayer.new()
 	add_child(music)
-	music.stream = make_sample("music")
 	music.volume_db = -24.0
-	music.play()
+	pending_samples.assign(["click","pistol","hit","collect","reload","footstep","kill","heal","dash","rifle","shotgun","flame","shock","laser","rocket","upgrade","boss","win","lose","poison","spider","scorpion","beast","mutant","music"])
+	audio_ready = true
+	set_process(true)
+
+func _process(_delta: float) -> void:
+	if not audio_ready or pending_samples.is_empty():
+		set_process(false)
+		return
+	var key: String = pending_samples.pop_front()
+	var sample: AudioStreamWAV = make_sample(key)
+	if key == "music":
+		music.stream = sample
+		if not muted: music.play()
+	else:
+		samples[key] = sample
 
 func make_sample(key: String) -> AudioStreamWAV:
-	var rate := 22050
+	var rate := 11025
 	var duration := 0.24
 	var freq := 180.0
 	var noise_mix := 0.3
@@ -55,7 +68,7 @@ func make_sample(key: String) -> AudioStreamWAV:
 		"beast": duration=0.48; freq=72.0; noise_mix=0.45
 		"mutant": duration=0.36; freq=130.0; noise_mix=0.56
 		"footstep": duration=0.07; freq=105.0; noise_mix=0.70
-		"music": duration=8.0
+		"music": duration=4.0
 	var count := int(rate*duration)
 	var data := PackedByteArray()
 	data.resize(count*2)
@@ -90,7 +103,8 @@ func make_sample(key: String) -> AudioStreamWAV:
 	return wav
 
 func play(key: String, volume: float = -11.0) -> void:
-	if muted or not samples.has(key): return
+	if muted or voices.is_empty(): return
+	if not samples.has(key): return
 	var voice: AudioStreamPlayer = voices[voice_index%voices.size()]
 	voice_index += 1
 	voice.stream = samples[key]
@@ -100,7 +114,9 @@ func play(key: String, volume: float = -11.0) -> void:
 
 func set_muted(value: bool) -> void:
 	muted = value
-	if music != null: music.stream_paused = value
+	if music != null:
+		if value: music.stop()
+		elif music.stream != null and not music.playing: music.play()
 	if value:
 		for voice in voices: voice.stop()
 
@@ -110,13 +126,16 @@ func rebuild_navigation(rectangles: Array[Rect2]) -> void:
 	grid.cell_size = Vector2.ONE
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	grid.update()
-	for x in range(-23,24):
-		for z in range(-49,50):
-			var p := Vector2(x,z)
-			for rect in blocked:
-				if rect.grow(0.64).has_point(p):
-					grid.set_point_solid(Vector2i(x,z),true)
-					break
+	# Rasterize only the obstacle footprints instead of testing every cell against every prop.
+	for rect in blocked:
+		var expanded: Rect2 = rect.grow(0.64)
+		var x0: int = maxi(-23,ceili(expanded.position.x))
+		var z0: int = maxi(-49,ceili(expanded.position.y))
+		var x1: int = mini(23,floori(expanded.end.x))
+		var z1: int = mini(49,floori(expanded.end.y))
+		for x in range(x0,x1+1):
+			for z in range(z0,z1+1):
+				grid.set_point_solid(Vector2i(x,z),true)
 
 func nearest_cell(p: Vector3) -> Vector2i:
 	var center := Vector2i(clampi(roundi(p.x),-23,23),clampi(roundi(p.z),-49,49))
