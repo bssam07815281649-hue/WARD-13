@@ -17,7 +17,7 @@ func setup_audio() -> void:
 		add_child(voice)
 		voice.volume_db = -11.0
 		voices.append(voice)
-	for key in ["pistol","rifle","shotgun","flame","shock","laser","rocket","hit","kill","collect","upgrade","reload","heal","dash","boss","win","lose","click","poison"]:
+	for key in ["pistol","rifle","shotgun","flame","shock","laser","rocket","hit","kill","collect","upgrade","reload","heal","dash","boss","win","lose","click","poison","spider","scorpion","beast","mutant","footstep"]:
 		samples[key] = make_sample(key)
 	music = AudioStreamPlayer.new()
 	add_child(music)
@@ -50,6 +50,11 @@ func make_sample(key: String) -> AudioStreamWAV:
 		"lose": duration=0.8; freq=110.0; noise_mix=0.12
 		"click": duration=0.07; freq=580.0; noise_mix=0.08
 		"poison": duration=0.28; freq=210.0; noise_mix=0.65
+		"spider": duration=0.17; freq=760.0; noise_mix=0.58
+		"scorpion": duration=0.32; freq=280.0; noise_mix=0.72
+		"beast": duration=0.48; freq=72.0; noise_mix=0.45
+		"mutant": duration=0.36; freq=130.0; noise_mix=0.56
+		"footstep": duration=0.07; freq=105.0; noise_mix=0.70
 		"music": duration=8.0
 	var count := int(rate*duration)
 	var data := PackedByteArray()
