@@ -32,6 +32,11 @@ func setup_audio() -> void:
 			if stream != null:
 				samples[key]=stream
 				pending_samples.erase(key)
+	for n in range(3):
+		var path := "res://assets/audio/concrete%d.ogg" % n
+		if ResourceLoader.exists(path):
+			var stream := load(path) as AudioStream
+			if stream!=null: samples["concrete%d" % n]=stream
 	audio_ready = true
 	set_process(true)
 
@@ -177,7 +182,8 @@ func play(key: String, volume: float = -11.0) -> void:
 	if muted or voices.is_empty(): return
 	if key=="footstep":
 		step_index=(step_index+1)%3
-		var step: String=["footstep","footstep2","footstep3"][step_index]
+		var step := "concrete%d" % step_index
+		if not samples.has(step): step=["footstep","footstep2","footstep3"][step_index]
 		if samples.has(step): key=step
 		else: return
 	if not samples.has(key): return
