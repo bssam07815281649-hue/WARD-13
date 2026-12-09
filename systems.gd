@@ -38,68 +38,125 @@ func _process(_delta: float) -> void:
 	else:
 		samples[key] = sample
 
+# Layered SFX: transient, filtered noise, mechanical action, body and short room tail.
+# Original synthesized audio; intentionally no network downloads or licensed samples.
 func make_sample(key: String) -> AudioStreamWAV:
-	var rate := 11025
+	var rate := 22050
 	var duration := 0.24
 	var freq := 180.0
-	var noise_mix := 0.3
+	var decay := 15.0
+	var family := "ui"
 	match key:
-		"pistol": duration=0.12; freq=170.0; noise_mix=0.76
-		"rifle": duration=0.10; freq=105.0; noise_mix=0.84
-		"shotgun": duration=0.29; freq=75.0; noise_mix=0.91
-		"flame": duration=0.20; freq=75.0; noise_mix=0.93
-		"shock": duration=0.24; freq=640.0; noise_mix=0.40
-		"laser": duration=0.15; freq=920.0; noise_mix=0.08
-		"rocket": duration=0.55; freq=65.0; noise_mix=0.82
-		"hit": duration=0.09; freq=115.0; noise_mix=0.65
-		"kill": duration=0.20; freq=90.0; noise_mix=0.50
-		"collect": duration=0.12; freq=820.0; noise_mix=0.02
-		"upgrade": duration=0.60; freq=500.0; noise_mix=0.02
-		"reload": duration=0.22; freq=310.0; noise_mix=0.65
-		"heal": duration=0.30; freq=620.0; noise_mix=0.02
-		"dash": duration=0.25; freq=140.0; noise_mix=0.60
-		"boss": duration=1.1; freq=60.0; noise_mix=0.25
-		"win": duration=1.0; freq=380.0; noise_mix=0.01
-		"lose": duration=0.8; freq=110.0; noise_mix=0.12
-		"click": duration=0.07; freq=580.0; noise_mix=0.08
-		"poison": duration=0.28; freq=210.0; noise_mix=0.65
-		"spider": duration=0.17; freq=760.0; noise_mix=0.58
-		"scorpion": duration=0.32; freq=280.0; noise_mix=0.72
-		"beast": duration=0.48; freq=72.0; noise_mix=0.45
-		"mutant": duration=0.36; freq=130.0; noise_mix=0.56
-		"footstep": duration=0.07; freq=105.0; noise_mix=0.70
-		"music": duration=4.0
+		"pistol": duration=0.34; freq=145.0; decay=19.0; family="gun"
+		"rifle": duration=0.29; freq=110.0; decay=23.0; family="gun"
+		"shotgun": duration=0.51; freq=78.0; decay=12.0; family="gun"
+		"rocket": duration=0.72; freq=48.0; decay=7.0; family="gun"
+		"flame": duration=0.30; freq=72.0; decay=7.0; family="air"
+		"shock": duration=0.36; freq=360.0; decay=9.0; family="electric"
+		"laser": duration=0.30; freq=670.0; decay=14.0; family="electric"
+		"hit": duration=0.20; freq=94.0; decay=25.0; family="impact"
+		"kill": duration=0.37; freq=62.0; decay=11.0; family="impact"
+		"reload": duration=0.61; freq=850.0; family="metal"
+		"dash": duration=0.35; freq=130.0; decay=8.0; family="air"
+		"footstep": duration=0.18; freq=100.0; decay=32.0; family="impact"
+		"spider": duration=0.43; freq=440.0; decay=6.0; family="creature"
+		"scorpion": duration=0.48; freq=175.0; decay=6.0; family="creature"
+		"beast": duration=0.83; freq=60.0; decay=4.0; family="creature"
+		"mutant": duration=0.55; freq=95.0; decay=5.0; family="creature"
+		"boss": duration=1.2; freq=42.0; decay=2.8; family="creature"
+		"poison": duration=0.42; freq=180.0; decay=6.0; family="air"
+		"collect": duration=0.22; freq=660.0
+		"upgrade": duration=0.65; freq=390.0
+		"heal": duration=0.44; freq=520.0
+		"win": duration=1.15; freq=330.0
+		"lose": duration=0.95; freq=120.0
+		"click": duration=0.10; freq=780.0
+		"music": duration=8.0; rate=11025; family="music"
 	var count := int(rate*duration)
+	var signal := PackedFloat32Array()
+	signal.resize(count)
+	var smooth := 0.0
+	var low := 0.0
+		var phase := 0.0
+	var notes := [55.0,55.0,65.406,49.0]
+	var melody := [1.0,1.5,2.0,1.2,1.0,1.5,1.8,1.5]
+	for i in range(count):
+		var t := float(i)/float(rate)
+		var x := t/duration
+		var noise := rng.randf_range(-1.0,1.0)
+		smooth=lerpf(smooth,noise,0.16)
+		low=lerpf(low,noise,0.035)
+		var bright := noise-smooth
+		var sample := 0.0
+		var attack := minf(t*700.0,1.0)
+		var end_fade := minf(1.0,(duration-t)*45.0)
+		match family:
+			"gun":
+				# Broadband pressure crack + sub impact + metal slide and enclosure tail.
+				var blast := (bright*0.63+smooth*0.65)*exp(-t*decay*2.5)
+				var thump := sin(TAU*freq*(t-0.42*t*t/duration))*exp(-t*decay)*0.65
+				var mechanism := exp(-absf(t-0.075)*125.0)*(bright*0.32+sin(TAU*1700.0*t)*0.14)
+				var tail := smooth*exp(-t*decay*0.45)*0.32
+				sample=blast+thump+mechanism+tail
+				if key=="shotgun": sample+=low*exp(-t*8.0)*1.15
+				if key=="rocket": sample+=sin(TAU*31.0*t)*exp(-t*5.0)*0.42+low*exp(-t*4.0)
+			"impact":
+				sample=(low*1.15+smooth*0.48+sin(TAU*freq*t)*0.46)*exp(-t*decay)
+				sample+=bright*exp(-t*90.0)*0.20
+			"metal":
+				for click in [0.035,0.18,0.32,0.48]:
+					var q: float=t-float(click)
+					if q>=0:
+						sample+=(bright*0.58+sin(TAU*(freq+click*650.0)*q)*0.28)*exp(-q*43.0)
+			"electric":
+				phase+=TAU*(freq*(1.8-1.35*x)+sin(t*52.0)*freq*0.18)/rate
+				sample=(sin(phase)*0.44+sin(phase*2.73)*0.18+bright*0.28*sin(t*145.0))*exp(-t*decay)
+			"air":
+				sample=(smooth*0.9+bright*0.22+low*0.65)*sin(PI*x)*exp(-t*decay*0.35)
+				sample+=sin(TAU*freq*(t-0.3*t*t/duration))*0.18*exp(-t*decay)
+			"creature":
+				phase+=TAU*freq*(1.0+sin(t*21.0)*0.25-0.35*x)/rate
+				var growl := sin(phase)+0.42*sin(phase*2.03)+0.23*sin(phase*3.01)
+				var shape := minf(t*22.0,1.0)*exp(-t*decay)*(0.70+0.30*sin(t*45.0))
+				sample=(growl*0.35+smooth*0.45+bright*0.15)*shape
+			"music":
+				var f: float=notes[int(t/2.0)%4]
+				var step:=fmod(t,0.5)
+				var beat:=sin(TAU*(51.0*step+32.0*(1.0-exp(-step*18.0))/18.0))*exp(-step*16.0)
+				var eighth:=fmod(t,0.25)
+				var arp_freq: float=f*4.0*float(melody[int(t/0.25)%8])
+				var arp: float=(sin(TAU*arp_freq*eighth)+sin(TAU*arp_freq*2.0*eighth)*0.16)*exp(-eighth*10.0)
+				var drone:=sin(TAU*f*t)*0.12+sin(TAU*f*1.501*t)*0.065
+				var hats:=bright*exp(-eighth*50.0)*0.07
+				sample=beat*0.32+drone+arp*0.10+hats
+				attack=minf(t*8.0,1.0)
+				end_fade=minf(1.0,(duration-t)*8.0)
+			_:
+				var step:=fmod(t,0.13)
+				var note_index:=mini(int(t/0.13),3)
+				var ratios: Array[float]=[1.0,1.25,1.5,2.0] if key!="lose" else [1.5,1.25,1.0,0.75]
+				var f: float=freq*ratios[note_index]
+				sample=(sin(TAU*f*step)*0.55+sin(TAU*f*2.0*step)*0.13)*exp(-step*15.0)*exp(-t*1.7)
+		# Compact room reflections, with no additional audio bus dependencies.
+		if family!="music":
+			var echo_a:=i-int(rate*0.047)
+			var echo_b:=i-int(rate*0.091)
+			if echo_a>=0: sample+=signal[echo_a]*0.13
+			if echo_b>=0: sample+=signal[echo_b]*0.06
+		signal[i]=clampf(sample*attack*end_fade,-1.2,1.2)
 	var data := PackedByteArray()
 	data.resize(count*2)
 	for i in range(count):
-		var t := float(i)/rate
-		var x := t/duration
-		var value := 0.0
-		if key=="music":
-			var pulse := fmod(t,0.5)
-			var beat := sin(TAU*55.0*pulse)*exp(-pulse*18.0)
-			var notes := [55.0,65.406,49.0,73.416]
-			var f: float = notes[int(t/2.0)%4]
-			var step := fmod(t,0.25)
-			var arp := sin(TAU*f*4.0*step)*exp(-step*13.0)
-			value = beat*0.32+sin(TAU*f*t)*0.14+arp*0.12
-			value *= minf(1.0,minf(t*20.0,(duration-t)*20.0))
-		else:
-			var envelope := minf(t*180.0,1.0)*pow(maxf(0.0,1.0-x),2.4)
-			var phase := TAU*freq*(t-0.35*t*t/duration)
-			if key in ["collect","upgrade","win","heal"]:
-				phase = TAU*freq*t*(1.0+0.5*x)
-			value = (sin(phase)*(1.0-noise_mix)+rng.randf_range(-1.0,1.0)*noise_mix)*envelope
-		data.encode_s16(i*2,int(clampf(value,-1.0,1.0)*28000.0))
+		var sample:=tanh(signal[i]*1.5)*0.88
+		data.encode_s16(i*2,int(sample*32767.0))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = rate
 	wav.data = data
 	if key=="music":
-		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		wav.loop_begin = 0
-		wav.loop_end = count
+		wav.loop_mode=AudioStreamWAV.LOOP_FORWARD
+		wav.loop_begin=0
+		wav.loop_end=count
 	return wav
 
 func play(key: String, volume: float = -11.0) -> void:
@@ -109,7 +166,7 @@ func play(key: String, volume: float = -11.0) -> void:
 	voice_index += 1
 	voice.stream = samples[key]
 	voice.volume_db = volume
-	voice.pitch_scale = rng.randf_range(0.94,1.06)
+	voice.pitch_scale = rng.randf_range(0.88,1.12)
 	voice.play()
 
 func set_muted(value: bool) -> void:
