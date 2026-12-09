@@ -90,6 +90,8 @@ var navigation_dirty := false
 var slow_time := 0.0
 var arena_notice := ""
 var notice_time := 0.0
+var loading_label: Label
+var light: DirectionalLight3D
 
 func mat(c: Color) -> StandardMaterial3D:
 	if not materials.has(c):
@@ -125,8 +127,8 @@ func sphere(parent: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshIn
 	var obj := MeshInstance3D.new()
 	if not mesh_cache.has("sphere"):
 		var mesh := SphereMesh.new()
-		mesh.radial_segments = 16
-		mesh.rings = 8
+		mesh.radial_segments = 12
+		mesh.rings = 6
 		mesh_cache["sphere"] = mesh
 	obj.mesh = mesh_cache["sphere"]
 	obj.material_override = mat(color)
@@ -136,6 +138,7 @@ func sphere(parent: Node3D, pos: Vector3, size: Vector3, color: Color) -> MeshIn
 	return obj
 
 func _ready() -> void:
+	print("WARD13: boot")
 	rng.randomize()
 	var world := WorldEnvironment.new()
 	var env := Environment.new()
@@ -151,8 +154,9 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-58,-40,0)
 	sun.light_color = Color("fff2df")
 	sun.light_energy = 0.72
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 42.0
+	sun.shadow_enabled = false
+	sun.directional_shadow_max_distance = 24.0
+	light = sun
 	player = make_actor(false, Vector3(0,0,36))
 	hero = player.get_node("Visual")
 	camera = Camera3D.new()
@@ -164,11 +168,17 @@ func _ready() -> void:
 	camera.rotation_degrees = Vector3(-64,0,0)
 	build_ui()
 	add_child(systems)
-	systems.setup_audio()
 	load_profile()
 	show_menu()
+	print("WARD13: menu ready")
+	call_deferred("init_audio")
 
 # Shared low-cost emissive materials: no additional real-time lights.
+func init_audio() -> void:
+	systems.setup_audio()
+	systems.set_muted(bool(profile["muted"]))
+	print("WARD13: audio initialization scheduled")
+
 func luminous(c: Color) -> StandardMaterial3D:
 	var key := "emission_" + c.to_html()
 	if not materials.has(key):
@@ -350,7 +360,10 @@ func build_hospital() -> void:
 			spawn_points.append(Vector3(side*17,0,z+1))
 			block(self,Vector3(side*12,0.6,z+6),Vector3(0.9,1.2,1.1),Color("a6c7d5"),true)
 			doorway_detail(x,z+1.5,side)
+			await get_tree().process_frame
 		spawn_points.append(Vector3(0,0,z))
+		if is_instance_valid(loading_label): loading_label.text = "BUILDING SECTOR  %d%%" % int((z+60)*0.65)
+		await get_tree().process_frame
 	# Large central reception islands and clearly marked cross.
 	for z in [-30,10]:
 		block(self,Vector3(-5,0.65,z),Vector3(3.5,1.3,1.4),Color("8bb8cc"),true)
@@ -368,6 +381,7 @@ func build_hospital() -> void:
 			for shelf in [0.45,0.9]:
 				block(self,Vector3(side*13, shelf,z+2.34),Vector3(1.35,0.06,0.05),Color("526a75"))
 				block(self,Vector3(side*13,shelf+0.13,z+2.37),Vector3(0.32,0.05,0.05),Color("d4e1e8"))
+			await get_tree().process_frame
 
 # Reusable rounded stylized parts, shared primitive meshes and materials.
 func rounded(parent: Node3D, pos: Vector3, size: Vector3, color: Color, tilt: float = 0.0) -> MeshInstance3D:
@@ -696,7 +710,7 @@ func animate_creature(v: Node3D,moving: bool) -> void:
 func spawn_wave() -> void:
 	message.text = "BOSS WAVE" if wave==5 else "WAVE %d / 5" % wave
 	for i in range(5+wave*4):
-		var p := spawn_points[rng.randi_range(0,spawn_points.size()-1)]
+		var p: Vector3 = spawn_points[rng.randi_range(0,spawn_points.size()-1)]
 		# Spawn in the nearby central lane, avoiding unreachable closed rooms.
 		p.x = rng.randf_range(-8,8)
 		p.z = clampf(player.position.z + (rng.randf_range(12,23) * (-1 if i%3 else 1)), -47,47)
@@ -711,7 +725,8 @@ func spawn_wave() -> void:
 			boss.set_meta("hp",420.0+stage*100.0)
 			boss.set_meta("max_hp",420.0+stage*100.0)
 			boss.get_node("Visual").scale *= 1.5
-			var boss_shape: CapsuleShape3D = boss.get_child(0).shape
+			var boss_collision: CollisionShape3D = boss.get_child(0) as CollisionShape3D
+			var boss_shape: CapsuleShape3D = boss_collision.shape as CapsuleShape3D
 			boss_shape.radius = 1.0
 			boss_shape.height = 2.5
 			var boss_bar: MeshInstance3D = boss.get_node("HealthBar")
@@ -740,9 +755,9 @@ func auto_fire_target() -> Dictionary:
 	if not direct.is_empty():
 		return {"direction":facing,"hit":direct}
 	var best := aim_assist_angle
-	var result := {}
+	var result: Dictionary = {}
 	for enemy in enemies:
-		var delta := enemy.position-player.position
+		var delta: Vector3 = enemy.position-player.position
 		if delta.length()>weapon_range() or delta.length()<0.01: continue
 		var direction := delta.normalized()
 		var angle := facing.angle_to(direction)
@@ -853,7 +868,7 @@ func _physics_process(dt: float) -> void:
 	update_pickups(dt)
 	update_hazards(dt)
 	if hp>0 and mode=="run" and cooldown<=0 and reload_time<=0 and ammo>0:
-		var shot := auto_fire_target()
+		var shot: Dictionary = auto_fire_target()
 		if not shot.is_empty():
 			fire_at(shot["direction"],shot["hit"])
 	for i in range(effects.size()-1,-1,-1):
@@ -1288,26 +1303,40 @@ func upgrade_weapon(n: int) -> void:
 	show_armory()
 
 func start_stage(n: int) -> void:
-	if n>int(profile["unlocked"]) or mode=="run": return
+	if n<1 or n>int(profile["unlocked"]) or mode!="menu": return
+	mode="loading"
+	var box := make_overlay()
+	menu_label(box,"PREPARING SECTOR",40,Color("78cde9"))
+	loading_label=menu_label(box,"BUILDING SECTOR  0%",26,Color("edc879"))
+	menu_label(box,ZONES[n-1],23)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	print("WARD13: building sector ",n)
 	stage=n
-	equipped=int(profile["equipped"])
+	equipped=clampi(int(profile["equipped"]),0,WEAPONS.size()-1)
 	if int(WEAPONS[equipped]["unlock"])>int(profile["unlocked"]): equipped=0
 	ammo=mag_size()
 	reserve=mag_size()*6
 	building_map=true
-	build_hospital()
+	await build_hospital()
 	building_map=false
-	systems.rebuild_navigation(obstacles)
+	loading_label.text="PREPARING NAVIGATION"
+	await get_tree().process_frame
 	build_equipped_weapon()
-	overlay.hide()
-	mode="run"
-	systems.play("click")
-	spawn_wave()
 	for side in [-1,1]:
 		for z in [-37,3,43]:
 			spawn_crate(Vector3(side*17,0,z))
 			spawn_breakable(Vector3(side*16,0,z-2),z==3)
+		await get_tree().process_frame
 	refresh_navigation()
+	loading_label.text="DEPLOYING CREATURES"
+	await get_tree().process_frame
+	spawn_wave()
+	await get_tree().process_frame
+	overlay.hide()
+	mode="run"
+	systems.play("click")
+	print("WARD13: sector ready")
 
 func show_result(win: bool) -> void:
 	var box := make_overlay()
@@ -1507,7 +1536,7 @@ func update_creatures(dt: float) -> void:
 	# Re-route a bounded subset per tick; direct pursuit only with clear sight.
 	for index in range(count):
 		var e: CharacterBody3D=enemies[index]
-		var delta := player.position-e.position
+		var delta: Vector3 = player.position-e.position
 		var distance := delta.length()
 		var d := delta.normalized()
 		var clear := clear_line(e.position,player.position)
@@ -1525,7 +1554,7 @@ func update_creatures(dt: float) -> void:
 		var separation := Vector3.ZERO
 		for other in enemies:
 			if other==e: continue
-			var gap := e.position-other.position
+			var gap: Vector3 = e.position-other.position
 			if gap.length()>0.02 and gap.length()<1.35: separation+=gap.normalized()*0.55
 		var kind := int(e.get_meta("kind"))
 		var ability := float(e.get_meta("ability"))-dt
