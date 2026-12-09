@@ -40,6 +40,52 @@ var target_yaw := 0.0
 var aim_assist_angle := 0.16
 var spawn_points: Array[Vector3] = []
 var effects: Array = []
+const Systems = preload("res://systems.gd")
+var systems = Systems.new()
+const ZONES = ["HOSPITAL","RESEARCH LAB","SEWER NETWORK","CONTAINMENT BASE","REACTOR CORE"]
+const ZONE_COLORS = ["537995","35a9a6","77935a","9169a9","bf8345"]
+const WEAPONS = [
+	{"name":"SIDEARM","sound":"pistol","damage":32.0,"delay":0.36,"mag":15,"range":15.0,"color":"ffc970","unlock":1,"desc":"Reliable single shots"},
+	{"name":"ASSAULT RIFLE","sound":"rifle","damage":23.0,"delay":0.13,"mag":35,"range":17.0,"color":"ffbd50","unlock":2,"desc":"Rapid automatic fire"},
+	{"name":"SCATTERGUN","sound":"shotgun","damage":24.0,"delay":0.62,"mag":8,"range":10.0,"color":"ffdf91","unlock":2,"desc":"Five-pellet spread"},
+	{"name":"FLAME JET","sound":"flame","damage":12.0,"delay":0.11,"mag":60,"range":6.5,"color":"ff803a","unlock":3,"desc":"Short-range burning cone"},
+	{"name":"ARC CASTER","sound":"shock","damage":48.0,"delay":0.48,"mag":14,"range":14.0,"color":"5ad8ff","unlock":4,"desc":"Lightning jumps between targets"},
+	{"name":"PULSE LASER","sound":"laser","damage":27.0,"delay":0.17,"mag":32,"range":20.0,"color":"e75aff","unlock":5,"desc":"Piercing energy beam"},
+	{"name":"ROCKET POD","sound":"rocket","damage":95.0,"delay":0.85,"mag":5,"range":17.0,"color":"ffb257","unlock":5,"desc":"Explosive area damage"}
+]
+var profile := {"credits":0,"unlocked":1,"equipped":0,"levels":[0,0,0,0,0,0,0],"best":0,"muted":false}
+var stage := 1
+var equipped := 0
+var mode := "menu"
+var overlay: Control
+var status_label: Label
+var xp_bar: ProgressBar
+var max_hp := 100.0
+var xp := 0
+var run_level := 1
+var damage_mult := 1.0
+var speed_mult := 1.0
+var rate_mult := 1.0
+var armor := 0.0
+var explosive := false
+var run_credits := 0
+var obstacles: Array[Rect2] = []
+var building_map := false
+var pickups: Array = []
+var hazards: Array = []
+var destructibles: Array = []
+var explored: Dictionary = {}
+var room_gates: Array = []
+var gate_guards: Array = []
+var gate_active := false
+var ai_clock := 0.0
+var scan_clock := 0.0
+var route_cursor := 0
+var dash_cooldown := 0.0
+var sound_clock := 0.0
+var slow_time := 0.0
+var arena_notice := ""
+var notice_time := 0.0
 
 func mat(c: Color) -> StandardMaterial3D:
 	if not materials.has(c):
@@ -60,6 +106,8 @@ func block(parent: Node3D, pos: Vector3, size: Vector3, color: Color, solid := f
 	parent.add_child(obj)
 	obj.position = pos
 	if solid:
+		if building_map and pos.y > 0.1:
+			obstacles.append(Rect2(Vector2(pos.x-size.x*0.5,pos.z-size.z*0.5),Vector2(size.x,size.z)))
 		var body := StaticBody3D.new()
 		obj.add_child(body)
 		var shape := CollisionShape3D.new()
@@ -101,7 +149,6 @@ func _ready() -> void:
 	sun.light_energy = 0.72
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 42.0
-	build_hospital()
 	player = make_actor(false, Vector3(0,0,36))
 	hero = player.get_node("Visual")
 	camera = Camera3D.new()
@@ -112,7 +159,10 @@ func _ready() -> void:
 	camera.position = player.position + Vector3(0,35,17.07)
 	camera.rotation_degrees = Vector3(-64,0,0)
 	build_ui()
-	spawn_wave()
+	add_child(systems)
+	systems.setup_audio()
+	load_profile()
+	show_menu()
 
 # Shared low-cost emissive materials: no additional real-time lights.
 func luminous(c: Color) -> StandardMaterial3D:
@@ -137,7 +187,7 @@ func wall(x: float, z: float, sx: float, sz: float) -> void:
 	block(self,Vector3(x,0.43,z),Vector3(sx+0.045,0.075,sz+0.045),Color("b49b50"))
 	block(self,Vector3(x,1.48,z),Vector3(sx+0.06,0.22,sz+0.06),Color("315a76"))
 	block(self,Vector3(x,1.73,z),Vector3(sx+0.12,0.13,sz+0.12),Color("344f69"))
-	block(self,Vector3(x,1.81,z),Vector3(sx+0.065,0.035,sz+0.065),Color("537995"))
+	block(self,Vector3(x,1.81,z),Vector3(sx+0.065,0.035,sz+0.065),Color(ZONE_COLORS[stage-1]))
 	if sx>2.0 and sz<1.0:
 		for face in [-1,1]:
 			for n in range(3):
@@ -285,11 +335,14 @@ func build_hospital() -> void:
 			wall(x,z-5,0.45,8)
 			wall(x,z+7,0.45,6)
 			wall(side*17,z-10,14,0.45)
-			bed(side*15,z-5)
-			bed(side*20,z+5)
-			medicine_cart(side*21.8,z-4.6)
+			if stage==1:
+				bed(side*15,z-5)
+				bed(side*20,z+5)
+				medicine_cart(side*21.8,z-4.6)
+			else:
+				zone_room(side,z)
 			safety_props(side,z+7.0)
-			hospital_sign(Vector3(side*12.0,0.065,z+2.0),"WARD %02d" % int((z+60)/20))
+			hospital_sign(Vector3(side*12.0,0.065,z+2.0),("WARD" if stage==1 else ["","LAB","DRAIN","CELL","CORE"][stage-1])+" %02d" % int((z+60)/20))
 			spawn_points.append(Vector3(side*17,0,z+1))
 			block(self,Vector3(side*12,0.6,z+6),Vector3(0.9,1.2,1.1),Color("a6c7d5"),true)
 			doorway_detail(x,z+1.5,side)
@@ -591,8 +644,12 @@ func make_creature(pos: Vector3,kind: int) -> CharacterBody3D:
 		_: aberration_model(v)
 	var health_values := [60.0,85.0,45.0,100.0,180.0,75.0]
 	var speeds := [3.8,2.8,5.0,3.4,2.0,3.0]
-	body.set_meta("hp",health_values[kind])
-	body.set_meta("max_hp",health_values[kind])
+	var total: float = health_values[kind]*(1.0+0.18*(stage-1))
+	body.set_meta("hp",total)
+	body.set_meta("max_hp",total)
+	body.set_meta("ability",rng.randf_range(2.0,5.0))
+	body.set_meta("route",PackedVector3Array())
+	body.set_meta("knock",Vector3.ZERO)
 	body.set_meta("speed",speeds[kind])
 	body.set_meta("kind",kind)
 	actor_shadow(body,1.24 if kind==4 else 0.93)
@@ -611,7 +668,7 @@ func animate_creature(v: Node3D,moving: bool) -> void:
 		v.get_node("Tail").rotation.z = sin(phase*0.37)*0.13
 
 func spawn_wave() -> void:
-	message.text = "WAVE %d / 5" % wave
+	message.text = "BOSS WAVE" if wave==5 else "WAVE %d / 5" % wave
 	for i in range(5+wave*4):
 		var p := spawn_points[rng.randi_range(0,spawn_points.size()-1)]
 		# Spawn in the nearby central lane, avoiding unreachable closed rooms.
@@ -619,7 +676,16 @@ func spawn_wave() -> void:
 		p.z = clampf(player.position.z + (rng.randf_range(12,23) * (-1 if i%3 else 1)), -47,47)
 		var kind := 4 if wave >= 3 and i == 0 else rng.randi_range(0,mini(wave+1,3))
 		if wave >= 2 and i%6 == 5: kind = 5
-		enemies.append(make_actor(true,p,kind))
+		if wave==5 and i==0:
+			var boss := make_creature(p,4)
+			boss.set_meta("boss",true)
+			boss.set_meta("hp",420.0+stage*100.0)
+			boss.set_meta("max_hp",420.0+stage*100.0)
+			boss.get_node("Visual").scale *= 1.25
+			enemies.append(boss)
+			systems.play("boss")
+		else:
+			enemies.append(make_creature(p,kind))
 
 func clear_line(a: Vector3,b: Vector3) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(a+Vector3.UP,b+Vector3.UP,1)
@@ -628,7 +694,7 @@ func clear_line(a: Vector3,b: Vector3) -> bool:
 # Auto fire only when the manually aimed direction meets a visible enemy.
 func enemy_hit(direction: Vector3) -> Dictionary:
 	var origin := player.position+Vector3.UP
-	var query := PhysicsRayQueryParameters3D.create(origin,origin+direction*16.0,3)
+	var query := PhysicsRayQueryParameters3D.create(origin,origin+direction*weapon_range(),3)
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty(): return {}
 	if not enemies.has(hit["collider"]): return {}
@@ -642,7 +708,7 @@ func auto_fire_target() -> Dictionary:
 	var result := {}
 	for enemy in enemies:
 		var delta := enemy.position-player.position
-		if delta.length()>16.0 or delta.length()<0.01: continue
+		if delta.length()>weapon_range() or delta.length()<0.01: continue
 		var direction := delta.normalized()
 		var angle := facing.angle_to(direction)
 		if angle>=best: continue
@@ -653,47 +719,77 @@ func auto_fire_target() -> Dictionary:
 	return result
 
 func fire_at(shot_direction: Vector3, hit: Dictionary) -> void:
+	var w: Dictionary = WEAPONS[equipped]
 	ammo -= 1
-	cooldown = 0.16
+	cooldown = float(w["delay"])/rate_mult
+	systems.play(str(w["sound"]))
+	var tint := Color(str(w["color"]))
 	var origin := player.position+Vector3.UP
-	var from := origin+shot_direction*0.72
-	var to: Vector3 = hit["position"]
-	var length := from.distance_to(to)
-	if length>0.05:
-		var beam := block(self,(from+to)/2,Vector3(0.065,0.065,length),Color("ffdb52"))
-		beam.material_override = luminous(Color("ffbc38"))
-		beam.look_at(to)
-		effects.append([beam,0.075])
-	var flash := sphere(self,from,Vector3(0.35,0.28,0.75),Color("fff0a0"))
-	flash.material_override = luminous(Color("ffc54d"))
+	var muzzle := origin+shot_direction*0.72
+	var impact: Vector3 = hit["position"]
+	var target: CharacterBody3D = hit["collider"]
+	var damage := float(w["damage"])*damage_mult*(1.0+0.15*int(profile["levels"][equipped]))
+	shot_fx(muzzle,impact,tint)
+	var flash := sphere(self,muzzle,Vector3(0.35,0.28,0.75),tint)
+	flash.material_override = luminous(tint)
 	flash.rotation.y = atan2(-shot_direction.x,-shot_direction.z)
-	effects.append([flash,0.07])
+	effects.append([flash,0.09])
 	var gun: Node3D = hero.get_node("Weapon")
 	gun.position.z = -0.35
 	create_tween().tween_property(gun,"position:z",-0.48,0.10)
-	if hit.is_empty(): return
-	var target = hit["collider"]
-	if not target is CharacterBody3D or not enemies.has(target): return
-	for n in range(3):
-		var spark := sphere(self,to+Vector3(rng.randf_range(-0.19,0.19),rng.randf_range(-0.10,0.25),rng.randf_range(-0.19,0.19)),Vector3(0.14,0.14,0.14),Color("ffcf50"))
-		spark.material_override = luminous(Color("ffb844"))
-		effects.append([spark,0.10])
-	var health: float = target.get_meta("hp")-30.0
-	target.set_meta("hp",health)
-	update_enemy_health(target)
-	if health <= 0:
-		enemies.erase(target)
-		target.queue_free()
-		kills += 1
-		if kills%5 == 0: reserve += 20
+	var shell := block(self,player.position+Vector3(0.48,0.9,0),Vector3(0.08,0.08,0.18),Color("c3a35a"))
+	create_tween().tween_property(shell,"position",shell.position+Vector3(0.55,-0.83,0.32),0.28)
+	effects.append([shell,0.8])
+	match equipped:
+		2:
+			var hits: Dictionary = {}
+			for n in range(-2,3):
+				var d := shot_direction.rotated(Vector3.UP,float(n)*0.11)
+				var pellet := enemy_hit(d)
+				if not pellet.is_empty():
+					shot_fx(muzzle,pellet["position"],tint)
+					var victim: CharacterBody3D = pellet["collider"]
+					hits[victim] = float(hits.get(victim,0.0))+damage
+			for victim in hits: damage_enemy(victim,float(hits[victim]))
+		3:
+			for victim in enemies.duplicate():
+				var delta: Vector3 = victim.position-player.position
+				if delta.length()<weapon_range() and shot_direction.dot(delta.normalized())>0.82 and clear_line(player.position,victim.position):
+					damage_enemy(victim,damage)
+			burst(impact,tint,4)
+		4:
+			var center := target.position
+			damage_enemy(target,damage)
+			var chain := 0
+			for victim in enemies.duplicate():
+				if victim!=target and victim.position.distance_to(center)<4.5 and clear_line(center,victim.position):
+					shot_fx(center+Vector3.UP,victim.position+Vector3.UP,tint)
+					damage_enemy(victim,damage*0.55)
+					chain+=1
+					if chain>=3: break
+		5:
+			for victim in enemies.duplicate():
+				var delta: Vector3 = victim.position-player.position
+				if delta.length()<weapon_range() and shot_direction.dot(delta.normalized())>0.988 and clear_line(player.position,victim.position):
+					damage_enemy(victim,damage)
+		6:
+			explosion(impact,damage,3.1,tint)
+		_:
+			damage_enemy(target,damage)
+	if explosive and equipped!=6:
+		explosion(impact,damage*0.30,2.0,Color("ff9850"))
 
 func _physics_process(dt: float) -> void:
-	if ended: return
+	if ended or mode!="run": return
+	if slow_time>0.0:
+		slow_time -= dt
+		dt *= 0.55
 	var key := Vector2(float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT))-float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)),float(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN))-float(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)))
 	var move := touch_move if touch_move.length()>0.05 else key.limit_length()
 	var dir := Vector3(move.x,0,move.y)
 	dash_time = maxf(0,dash_time-dt)
-	player.velocity = dir * (11.0 if dash_time>0 else 6.2)
+	dash_cooldown = maxf(0,dash_cooldown-dt)
+	player.velocity = dir * (11.0 if dash_time>0 else 6.2)*speed_mult
 	player.move_and_slide()
 	# Twin stick aim: shortest-arc smoothing, independent of movement.
 	aim_yaw = lerp_angle(aim_yaw,target_yaw,1.0-exp(-32.0*dt))
@@ -706,20 +802,14 @@ func _physics_process(dt: float) -> void:
 	if reload_time>0:
 		reload_time -= dt
 		if reload_time<=0:
-			var n := mini(30-ammo,reserve)
+			var n := mini(mag_size()-ammo,reserve)
 			ammo += n
 			reserve -= n
 	elif ammo == 0: reload()
-	for e in enemies:
-		var delta := player.position-e.position
-		var distance := delta.length()
-		var d := delta.normalized()
-		e.velocity = d*float(e.get_meta("speed")) if distance>1.1 else Vector3.ZERO
-		e.move_and_slide()
-		var visual: Node3D = e.get_node("Visual")
-		visual.rotation.y = atan2(-d.x,-d.z)
-		animate_legs(visual,distance>1.1)
-		if distance<1.45: hp -= dt*9.0
+	update_creatures(dt)
+	update_exploration(dt)
+	update_pickups(dt)
+	update_hazards(dt)
 	if hp>0 and cooldown<=0 and reload_time<=0 and ammo>0:
 		var shot := auto_fire_target()
 		if not shot.is_empty():
@@ -729,7 +819,7 @@ func _physics_process(dt: float) -> void:
 		if effects[i][1]<=0:
 			effects[i][0].queue_free()
 			effects.remove_at(i)
-	if enemies.is_empty():
+	if enemies.is_empty() and mode=="run":
 		if wave>=5: finish(true)
 		elif intermission<0:
 			intermission = 3.0
@@ -741,9 +831,17 @@ func _physics_process(dt: float) -> void:
 				intermission = -1
 				wave += 1
 				spawn_wave()
-	if hp<=0: finish(false)
-	hud.text = "HP %d   •   KILLS %d\nAMMO %d / %d    MED %d" % [maxi(0,int(hp)),kills,ammo,reserve,medkits]
+	if hp<=0 and mode=="run": finish(false)
+	hud.text = "HP %d  •  KILLS %d\nAMMO %d / %d    MED %d" % [maxi(0,int(hp)),kills,ammo,reserve,medkits]
+	hp_bar.max_value = max_hp
 	hp_bar.value = maxf(0.0,hp)
+	status_label.text = "%s  •  LV %d  •  +%d CR" % [WEAPONS[equipped]["name"],run_level,run_credits]
+	xp_bar.max_value = xp_needed()
+	xp_bar.value = xp
+	if notice_time>0:
+		notice_time -= dt
+		message.text = arena_notice
+	elif intermission<0 and mode=="run": message.text = "BOSS WAVE" if wave==5 else "WAVE %d / 5" % wave
 
 func animate_legs(v: Node3D, moving: bool) -> void:
 	if v.has_meta("creature"):
@@ -763,17 +861,27 @@ func animate_legs(v: Node3D, moving: bool) -> void:
 		v.position.y = absf(sin(phase))*0.032 if moving else 0.0
 
 func reload() -> void:
-	if reload_time<=0 and ammo<30 and reserve>0: reload_time = 1.1
+	if reload_time<=0 and ammo<mag_size() and reserve>0 and mode=="run":
+		reload_time = 1.1
+		systems.play("reload")
 
 func heal() -> void:
-	if medkits>0 and hp<100 and not ended:
+	if medkits>0 and hp<max_hp and not ended and mode=="run":
 		medkits -= 1
-		hp = minf(100,hp+45)
+		hp = minf(max_hp,hp+45)
+		systems.play("heal")
+		burst(player.position+Vector3.UP,Color("6dff9e"),8)
 
 func finish(win: bool) -> void:
+	if ended: return
 	ended = true
-	message.text = "MISSION COMPLETE" if win else "MISSION FAILED"
-	restart.show()
+	mode = "result"
+	profile["credits"] = int(profile["credits"])+run_credits+(120*stage if win else 0)
+	profile["best"] = maxi(int(profile["best"]),kills)
+	if win: profile["unlocked"] = maxi(int(profile["unlocked"]),mini(5,stage+1))
+	save_profile()
+	systems.play("win" if win else "lose")
+	show_result(win)
 
 func ui_style(fill: Color, edge: Color, radius: int = 12) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -853,8 +961,22 @@ func build_ui() -> void:
 		controls.add_child(b)
 		action_buttons.append(b)
 		if item == "HEAL": b.pressed.connect(heal)
-		elif item == "DASH": b.pressed.connect(func(): dash_time = 0.3 if dash_time<=0 else dash_time)
+		elif item == "DASH": b.pressed.connect(dash)
 		else: b.pressed.connect(reload)
+	var info := hud_panel(root,Vector2(18,180),Vector2(455,52),Color("172b3be8"),Color("4e90aa"))
+	status_label = Label.new()
+	info.add_child(status_label)
+	status_label.position = Vector2(10,4)
+	status_label.add_theme_font_size_override("font_size",18)
+	status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	xp_bar = ProgressBar.new()
+	info.add_child(xp_bar)
+	xp_bar.position = Vector2(10,32)
+	xp_bar.size = Vector2(435,10)
+	xp_bar.show_percentage = false
+	xp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	xp_bar.add_theme_stylebox_override("background",ui_style(Color("101b27"),Color("405267"),4))
+	xp_bar.add_theme_stylebox_override("fill",ui_style(Color("58b9fa"),Color("8bdbff"),4))
 	make_pad(root,"MOVE",Vector2(0.0,1.0),Vector2(28,-205),Color("367b99"))
 	pads["MOVE"].hide()
 	make_pad(root,"AIM",Vector2(1.0,1.0),Vector2(-182,-205),Color("49758d"))
@@ -926,7 +1048,7 @@ func circular_aim(point: Vector2, center: Vector2, pad_name: String) -> void:
 	target_yaw = atan2(-delta.x,-delta.y/sin(deg_to_rad(64.0)))
 
 func _input(event: InputEvent) -> void:
-	if ended or pads.is_empty(): return
+	if ended or mode!="run" or pads.is_empty(): return
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			for b in action_buttons:
@@ -965,4 +1087,503 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_R: reload()
 		if event.physical_keycode == KEY_H: heal()
-		if event.physical_keycode == KEY_SPACE: dash_time = 0.3
+		if event.physical_keycode == KEY_SPACE: dash()
+
+func weapon_range() -> float:
+	return float(WEAPONS[equipped]["range"])
+
+func mag_size() -> int:
+	return int(WEAPONS[equipped]["mag"])
+
+func load_profile() -> void:
+	var config := ConfigFile.new()
+	if config.load("user://ward13_progress.cfg")==OK:
+		for key in profile.keys(): profile[key] = config.get_value("progress",key,profile[key])
+		profile["unlocked"] = clampi(int(profile["unlocked"]),1,5)
+		profile["equipped"] = clampi(int(profile["equipped"]),0,6)
+		if not profile["levels"] is Array or profile["levels"].size()!=7:
+			profile["levels"] = [0,0,0,0,0,0,0]
+	systems.set_muted(bool(profile["muted"]))
+
+func save_profile() -> void:
+	var config := ConfigFile.new()
+	for key in profile.keys(): config.set_value("progress",key,profile[key])
+	config.save("user://ward13_progress.cfg")
+
+func reset_touches() -> void:
+	touch_id = -1
+	look_id = -1
+	touch_move = Vector2.ZERO
+	for key in pads:
+		pads[key].hide()
+		knobs[key].position = Vector2(46,46)
+
+func make_overlay() -> VBoxContainer:
+	reset_touches()
+	if is_instance_valid(overlay):
+		interface_root.remove_child(overlay)
+		overlay.queue_free()
+	overlay = Control.new()
+	interface_root.add_child(overlay)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	var backdrop := ColorRect.new()
+	overlay.add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color("091423ef")
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var margin := MarginContainer.new()
+	overlay.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left",36)
+	margin.add_theme_constant_override("margin_right",36)
+	margin.add_theme_constant_override("margin_top",42)
+	margin.add_theme_constant_override("margin_bottom",36)
+	var scroll := ScrollContainer.new()
+	margin.add_child(scroll)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var box := VBoxContainer.new()
+	scroll.add_child(box)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation",16)
+	return box
+
+func menu_label(box: VBoxContainer, value: String, size: int, tint: Color = Color.WHITE) -> Label:
+	var label := Label.new()
+	box.add_child(label)
+	label.text = value
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size",size)
+	label.add_theme_color_override("font_color",tint)
+	return label
+
+func menu_button(box: VBoxContainer, value: String, action: Callable, color: Color = Color("61b8dc"), disabled: bool = false, height: int = 76) -> Button:
+	var b := Button.new()
+	box.add_child(b)
+	b.text = value
+	b.custom_minimum_size.y = height
+	b.disabled = disabled
+	b.add_theme_font_size_override("font_size",25)
+	b.add_theme_stylebox_override("normal",ui_style(Color("20364c"),color,16))
+	b.add_theme_stylebox_override("pressed",ui_style(color.darkened(0.60),color,16))
+	b.add_theme_stylebox_override("disabled",ui_style(Color("1b2532"),Color("394b59"),16))
+	b.pressed.connect(action)
+	return b
+
+func show_menu() -> void:
+	mode = "menu"
+	var box := make_overlay()
+	menu_label(box,"W A R D   /   1 3",23,Color("78cde9"))
+	menu_label(box,"CONTAINMENT",58)
+	menu_label(box,"SURVIVE  •  EXPLORE  •  EVOLVE",20,Color("b6c8dc"))
+	menu_label(box,"CREDITS %d   /   BEST %d" % [profile["credits"],profile["best"]],26,Color("edc879"))
+	menu_button(box,"START MISSION",show_stages,Color("68e3a6"),false,100)
+	menu_button(box,"ARMORY  /  WEAPON UPGRADES",show_armory,Color("eac06b"),false,92)
+	menu_button(box,"SOUND: "+("OFF" if profile["muted"] else "ON"),toggle_audio)
+	menu_label(box,"LEFT: MOVE   /   RIGHT: AIM\nAuto fire when a creature is in your sights.",22,Color("b6c8dc"))
+
+func toggle_audio() -> void:
+	profile["muted"] = not bool(profile["muted"])
+	systems.set_muted(bool(profile["muted"]))
+	save_profile()
+	show_menu()
+
+func show_stages() -> void:
+	var box := make_overlay()
+	menu_label(box,"SELECT SECTOR",40,Color("78cde9"))
+	for n in range(1,6):
+		var locked := n>int(profile["unlocked"])
+		menu_button(box,"%02d   %s%s" % [n,ZONES[n-1],"  /  LOCKED" if locked else ""],start_stage.bind(n),Color(ZONE_COLORS[n-1]),locked,105)
+	menu_button(box,"BACK",show_menu)
+
+func show_armory() -> void:
+	var box := make_overlay()
+	menu_label(box,"ARMORY",46,Color("edc879"))
+	menu_label(box,"CREDITS %d" % int(profile["credits"]),28)
+	for n in range(WEAPONS.size()):
+		var w: Dictionary = WEAPONS[n]
+		var locked := int(w["unlock"])>int(profile["unlocked"])
+		var level := int(profile["levels"][n])
+		menu_label(box,"%s   /   LV %d" % [w["name"],level+1],26,Color(str(w["color"])))
+		menu_label(box,str(w["desc"])+" • DMG %d • MAG %d" % [int(w["damage"]*(1.0+0.15*level)),w["mag"]],20,Color("b6c8dc"))
+		if locked:
+			menu_button(box,"UNLOCK IN SECTOR %d" % int(w["unlock"]),show_armory,Color("687789"),true,56)
+		else:
+			menu_button(box,"EQUIPPED" if n==int(profile["equipped"]) else "EQUIP",equip_weapon.bind(n),Color("65bfa0"),n==int(profile["equipped"]),56)
+			var cost := 80*(level+1)
+			menu_button(box,"MAX LEVEL" if level>=5 else "UPGRADE  /  %d CR" % cost,upgrade_weapon.bind(n),Color("eac06b"),level>=5 or int(profile["credits"])<cost,56)
+	menu_button(box,"BACK",show_menu)
+
+func equip_weapon(n: int) -> void:
+	if int(WEAPONS[n]["unlock"])>int(profile["unlocked"]): return
+	profile["equipped"] = n
+	save_profile()
+	systems.play("click")
+	show_armory()
+
+func upgrade_weapon(n: int) -> void:
+	if int(WEAPONS[n]["unlock"])>int(profile["unlocked"]): return
+	var lv := int(profile["levels"][n])
+	var cost := 80*(lv+1)
+	if lv>=5 or int(profile["credits"])<cost: return
+	profile["credits"] = int(profile["credits"])-cost
+	profile["levels"][n] = lv+1
+	save_profile()
+	systems.play("upgrade")
+	show_armory()
+
+func start_stage(n: int) -> void:
+	if n>int(profile["unlocked"]) or mode=="run": return
+	stage=n
+	equipped=int(profile["equipped"])
+	if int(WEAPONS[equipped]["unlock"])>int(profile["unlocked"]): equipped=0
+	ammo=mag_size()
+	reserve=mag_size()*6
+	building_map=true
+	build_hospital()
+	building_map=false
+	systems.rebuild_navigation(obstacles)
+	var weapon: Node3D = hero.get_node("Weapon")
+	weapon.scale = Vector3(0.72,0.80,0.68) if equipped==0 else (Vector3(1.38,1.28,1.18) if equipped==6 else Vector3.ONE)
+	if equipped>=3:
+		var emitter := sphere(weapon,Vector3(0,0.03,-0.60),Vector3(0.24,0.24,0.42),Color(str(WEAPONS[equipped]["color"])))
+		emitter.material_override = luminous(Color(str(WEAPONS[equipped]["color"])))
+	overlay.hide()
+	mode="run"
+	systems.play("click")
+	spawn_wave()
+	for side in [-1,1]:
+		for z in [-37,3,43]:
+			spawn_crate(Vector3(side*17,0,z))
+
+func show_result(win: bool) -> void:
+	var box := make_overlay()
+	menu_label(box,"SECTOR SECURED" if win else "MISSION FAILED",46,Color("73e7a6") if win else Color("f07976"))
+	menu_label(box,"%s\nELIMINATIONS %d   /   LEVEL %d" % [ZONES[stage-1],kills,run_level],28)
+	menu_label(box,"EARNED %d CR" % (run_credits+(120*stage if win else 0)),34,Color("edc879"))
+	if win and stage<5:
+		menu_label(box,"SECTOR %d UNLOCKED" % (stage+1),28,Color("78cde9"))
+		for w in WEAPONS:
+			if int(w["unlock"])==stage+1: menu_label(box,"NEW: "+str(w["name"]),24,Color("edc879"))
+	menu_button(box,"RETURN TO COMMAND",func(): get_tree().reload_current_scene(),Color("68e3a6"),false,100)
+
+func xp_needed() -> int:
+	return 5+run_level*3
+
+func offer_upgrade() -> void:
+	if mode!="run" or xp<xp_needed(): return
+	xp-=xp_needed()
+	run_level+=1
+	mode="upgrade"
+	systems.play("upgrade")
+	var box := make_overlay()
+	menu_label(box,"LEVEL %d" % run_level,46,Color("edc879"))
+	menu_label(box,"CHOOSE ONE FIELD UPGRADE",25)
+	var choices := ["damage","rate","speed","armor","health","blast","supply"]
+	choices.shuffle()
+	for id in choices.slice(0,3):
+		var title := ""
+		match id:
+			"damage": title="POWER CORE  /  +25% DAMAGE"
+			"rate": title="RAPID FIRE  /  +20% RATE"
+			"speed": title="SPRINTER  /  +15% SPEED"
+			"armor": title="ARMOR  /  12% MORE RESISTANCE"
+			"health": title="VITALITY  /  +25 MAX HP"
+			"blast": title="BLAST ROUNDS  /  AREA DAMAGE" if not explosive else "BLAST CORE  /  +25% DAMAGE"
+			"supply": title="SUPPLY DROP  /  AMMO + MEDKIT"
+		menu_button(box,title,apply_upgrade.bind(id),Color("78cde9"),false,112)
+
+func apply_upgrade(id: String) -> void:
+	match id:
+		"damage": damage_mult+=0.25
+		"rate": rate_mult+=0.20
+		"speed": speed_mult+=0.15
+		"armor": armor=minf(0.60,armor+0.12)
+		"health": max_hp+=25.0; hp=minf(max_hp,hp+40.0)
+		"blast":
+			if explosive: damage_mult+=0.25
+			explosive=true
+		"supply": reserve+=mag_size()*3; medkits+=1
+	overlay.hide()
+	mode="run"
+	systems.play("click")
+
+func dash() -> void:
+	if mode!="run" or dash_cooldown>0.0: return
+	dash_time=0.32
+	dash_cooldown=2.0
+	systems.play("dash")
+	burst(player.position,Color("6dc5ef"),6)
+
+func hurt(amount: float) -> void:
+	if dash_time>0 or mode!="run": return
+	hp -= amount*(1.0-armor)
+
+func shot_fx(from: Vector3,to: Vector3,tint: Color) -> void:
+	var length := from.distance_to(to)
+	if length<0.05: return
+	var beam := block(self,(from+to)*0.5,Vector3(0.065,0.065,length),tint)
+	beam.material_override = luminous(tint)
+	beam.look_at(to)
+	effects.append([beam,0.075])
+
+func burst(pos: Vector3,tint: Color,count: int) -> void:
+	for n in range(count):
+		var p := sphere(self,pos,Vector3.ONE*rng.randf_range(0.10,0.23),tint)
+		p.material_override=luminous(tint)
+		var delta := Vector3(rng.randf_range(-1.0,1.0),rng.randf_range(0.1,0.8),rng.randf_range(-1.0,1.0))
+		create_tween().tween_property(p,"position",pos+delta,0.22)
+		effects.append([p,0.23])
+
+func damage_number(pos: Vector3,amount: float) -> void:
+	var label := Label3D.new()
+	label.text=str(roundi(amount))
+	label.font_size=52
+	label.pixel_size=0.009
+	label.modulate=Color("ffdb79")
+	label.outline_size=5
+	label.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test=true
+	add_child(label)
+	label.position=pos+Vector3(0,1.6,0)
+	var tween := create_tween()
+	tween.tween_property(label,"position:y",label.position.y+1.25,0.48)
+	tween.parallel().tween_property(label,"modulate:a",0.0,0.48)
+	effects.append([label,0.5])
+
+func explosion(pos: Vector3,amount: float,radius: float,tint: Color) -> void:
+	burst(pos,tint,12)
+	var ring := cylinder_prop(Vector3(pos.x,0.045,pos.z),radius,0.025,tint)
+	var material := StandardMaterial3D.new()
+	material.albedo_color=Color(tint,0.27)
+	material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring.material_override=material
+	effects.append([ring,0.18])
+	for victim in enemies.duplicate():
+		if victim.position.distance_to(Vector3(pos.x,0,pos.z))<radius and clear_line(Vector3(pos.x,0,pos.z),victim.position):
+			damage_enemy(victim,amount)
+
+func damage_enemy(target: CharacterBody3D, amount: float) -> void:
+	if not is_instance_valid(target) or not enemies.has(target): return
+	var health := float(target.get_meta("hp"))-amount
+	target.set_meta("hp",health)
+	update_enemy_health(target)
+	damage_number(target.position,amount)
+	burst(target.position+Vector3.UP,Color("ffbc65"),2)
+	target.set_meta("knock",(target.position-player.position).normalized()*3.0)
+	if health>0:
+		if sound_clock<=0:
+			systems.play("hit",-19.0)
+			sound_clock=0.12
+		return
+	var p := target.position
+	var kind := int(target.get_meta("kind"))
+	var boss := bool(target.get_meta("boss",false))
+	enemies.erase(target)
+	gate_guards.erase(target)
+	target.queue_free()
+	kills+=1
+	run_credits+=12 if boss else 2
+	if kills%5==0: reserve+=mag_size()
+	spawn_pickup(p,3 if boss else 1)
+	burst(p+Vector3(0,0.55,0),Color("9bf176"),8 if boss else 4)
+	systems.play("kill",-17.0)
+	if boss:
+		slow_time=0.8
+		spawn_pickup(p+Vector3(1,0,0),3)
+	elif kind==5 and enemies.size()<32 and not bool(target.get_meta("split_child",false)):
+		for n in range(3):
+			var pos := p+Vector3(cos(n*TAU/3.0),0,sin(n*TAU/3.0))*0.85
+			var child := make_creature(pos,2)
+			child.set_meta("hp",22.0)
+			child.set_meta("max_hp",22.0)
+			child.set_meta("split_child",true)
+			child.get_node("Visual").scale=Vector3.ONE*0.65
+			enemies.append(child)
+
+func spawn_pickup(pos: Vector3,value: int) -> void:
+	var gem := block(self,pos+Vector3(0,0.38,0),Vector3.ONE*0.32,Color("55e5da"))
+	gem.rotation=Vector3(0.7,0.3,0.7)
+	gem.material_override=luminous(Color("58dcff"))
+	pickups.append({"node":gem,"value":value})
+
+func update_pickups(dt: float) -> void:
+	for i in range(pickups.size()-1,-1,-1):
+		var p: Dictionary = pickups[i]
+		var gem: Node3D = p["node"]
+		gem.rotation.y+=dt*3.0
+		var target := player.position+Vector3(0,0.38,0)
+		var distance := gem.position.distance_to(target)
+		if distance<3.4: gem.position=gem.position.move_toward(target,dt*9.0)
+		if distance<0.85:
+			xp+=int(p["value"])
+			gem.queue_free()
+			pickups.remove_at(i)
+			systems.play("collect",-18)
+	if xp>=xp_needed() and mode=="run": offer_upgrade()
+
+func spawn_poison(pos: Vector3) -> void:
+	var patch := cylinder_prop(Vector3(pos.x,0.055,pos.z),1.7,0.03,Color("6bce4c"))
+	var mat_poison := StandardMaterial3D.new()
+	mat_poison.albedo_color=Color(0.32,0.9,0.14,0.40)
+	mat_poison.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_poison.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	patch.material_override=mat_poison
+	hazards.append({"node":patch,"time":4.2,"warning":0.7})
+	systems.play("poison",-18)
+
+func update_hazards(dt: float) -> void:
+	for i in range(hazards.size()-1,-1,-1):
+		var h: Dictionary=hazards[i]
+		var patch: Node3D=h["node"]
+		h["time"]=float(h["time"])-dt
+		h["warning"]=float(h["warning"])-dt
+		if float(h["warning"])<=0 and player.position.distance_to(Vector3(patch.position.x,0,patch.position.z))<1.7: hurt(dt*13.0)
+		if float(h["time"])<=0:
+			patch.queue_free()
+			hazards.remove_at(i)
+
+func update_creatures(dt: float) -> void:
+	sound_clock=maxf(0.0,sound_clock-dt)
+	ai_clock+=dt
+	var count := enemies.size()
+	if count==0: return
+	# Re-route a bounded subset per tick; direct pursuit only with clear sight.
+	for index in range(count):
+		var e: CharacterBody3D=enemies[index]
+		var delta := player.position-e.position
+		var distance := delta.length()
+		var d := delta.normalized()
+		var clear := clear_line(e.position,player.position)
+		if not clear:
+			if (index+int(ai_clock*12.0))%maxi(1,count)==0 or e.get_meta("route").size()==0:
+				e.set_meta("route",systems.route(e.position,player.position))
+			var path: PackedVector3Array=e.get_meta("route")
+			while path.size()>0 and e.position.distance_to(path[0])<0.70: path.remove_at(0)
+			e.set_meta("route",path)
+			d=(path[0]-e.position).normalized() if path.size()>0 else Vector3.ZERO
+		var separation := Vector3.ZERO
+		for other in enemies:
+			if other==e: continue
+			var gap := e.position-other.position
+			if gap.length()>0.02 and gap.length()<1.35: separation+=gap.normalized()*0.55
+		var kind := int(e.get_meta("kind"))
+		var ability := float(e.get_meta("ability"))-dt
+		var speed := float(e.get_meta("speed"))
+		var boss := bool(e.get_meta("boss",false))
+		if ability<=0 and clear and distance<11.0:
+			match kind:
+				0,2:
+					e.set_meta("rush",0.40)
+					burst(e.position,Color("c49cf3"),4)
+				1:
+					spawn_poison(player.position+player.velocity*0.35)
+				3,4:
+					e.set_meta("rush",0.80)
+					burst(e.position,Color("ff9951"),5)
+				5:
+					spawn_poison(e.position)
+			if boss and enemies.size()<28:
+				for n in range(2):
+					var p := e.position+Vector3((n*2-1)*1.8,0,0)
+					enemies.append(make_creature(p,0))
+				systems.play("boss",-17)
+			ability=rng.randf_range(3.3,5.7) if not boss else 2.8
+		e.set_meta("ability",ability)
+		var rush := maxf(0,float(e.get_meta("rush",0.0))-dt)
+		e.set_meta("rush",rush)
+		var knock: Vector3=e.get_meta("knock")
+		e.set_meta("knock",knock.move_toward(Vector3.ZERO,dt*15.0))
+		var move := (d+separation).limit_length()
+		e.velocity=move*speed*(2.3 if rush>0 else 1.0)+knock if distance>1.1 else knock
+		e.move_and_slide()
+		var visual: Node3D=e.get_node("Visual")
+		if d.length()>0.01: visual.rotation.y=atan2(-d.x,-d.z)
+		animate_legs(visual,e.velocity.length()>0.2)
+		if distance<1.45 and clear: hurt(dt*(17.0 if rush>0 else 9.0))
+
+func zone_room(side: int,z: int) -> void:
+	var tint := Color(ZONE_COLORS[stage-1])
+	if stage==2 or stage==4:
+		for dx in [15,20]:
+			var x := float(side*dx)
+			var base := cylinder_prop(Vector3(x,0.28,z-4),0.95,0.56,Color("344a57"))
+			block(self,Vector3(x,0.8,z-4),Vector3(1.4,1.6,1.4),tint.darkened(0.25),true)
+			var core := sphere(self,Vector3(x,1.5,z-4),Vector3(1.25,1.65,1.25),tint)
+			core.material_override=luminous(tint)
+			cylinder_prop(Vector3(x,2.2,z-4),0.76,0.18,Color("344a57"))
+	elif stage==3:
+		for dx in [15,20]:
+			var x := float(side*dx)
+			block(self,Vector3(x,0.42,z-4),Vector3(1.5,0.84,4.0),Color("495849"),true)
+			for n in range(6):
+				block(self,Vector3(x,0.87,z-5.5+n*0.54),Vector3(1.47,0.05,0.16),Color("839476"))
+	else:
+		for dx in [15,20]:
+			var x := float(side*dx)
+			block(self,Vector3(x,0.9,z-4),Vector3(1.8,1.8,2.3),Color("634d42"),true)
+			light_strip(Vector3(x,1.84,z-4),Vector3(1.4,0.08,1.8),tint)
+	medicine_cart(side*21.8,z+4.6)
+
+func spawn_crate(pos: Vector3) -> void:
+	var crate := block(self,pos+Vector3(0,0.40,0),Vector3(1.0,0.8,0.85),Color("ae813a"))
+	block(crate,Vector3(0,0.44,0),Vector3(1.05,0.08,0.90),Color("e7bc65"))
+	block(crate,Vector3(0,0.16,-0.44),Vector3(0.22,0.24,0.06),Color("4b5361"))
+	destructibles.append(crate)
+
+func update_exploration(dt: float) -> void:
+	for i in range(destructibles.size()-1,-1,-1):
+		var crate: Node3D=destructibles[i]
+		if player.position.distance_to(crate.position)<1.4:
+			var p := crate.position
+			crate.queue_free()
+			destructibles.remove_at(i)
+			run_credits+=15
+			reserve+=mag_size()*2
+			if rng.randf()<0.5: medkits+=1
+			spawn_pickup(Vector3(p.x,0,p.z),2)
+			burst(p,Color("e9c470"),8)
+			systems.play("collect")
+			arena_notice="SECRET SUPPLY CACHE"
+			notice_time=2.0
+	if gate_active:
+		if gate_guards.is_empty():
+			for gate in room_gates: gate.queue_free()
+			room_gates.clear()
+			gate_active=false
+			systems.rebuild_navigation(obstacles)
+			run_credits+=25
+			arena_notice="ROOM SECURED  +25 CR"
+			notice_time=2.5
+		return
+	scan_clock+=dt
+	if scan_clock<0.3: return
+	scan_clock=0.0
+	if absf(player.position.x)<13.5 or enemies.size()>24: return
+	var z := clampi(roundi(player.position.z/20.0)*20,-40,40)
+	if absf(player.position.z-z)>6.0: return
+	var side := 1 if player.position.x>0 else -1
+	var key := "%d_%d" % [side,z]
+	if explored.has(key): return
+	explored[key]=true
+	# Some wards are ambush rooms; others are quiet exploration.
+	if explored.size()%3!=1:
+		arena_notice="ROOM DISCOVERED"
+		notice_time=1.8
+		return
+	var gate := block(self,Vector3(side*10,0.85,z+1.5),Vector3(0.45,1.7,5.0),Color("914448"),true)
+	room_gates.append(gate)
+	var nav_rects := obstacles.duplicate()
+	nav_rects.append(Rect2(Vector2(side*10-0.225,z-1),Vector2(0.45,5.0)))
+	systems.rebuild_navigation(nav_rects)
+	gate_active=true
+	for n in range(3):
+		var p := Vector3(side*(19.0+n*0.9),0,z+1.8)
+		var guard := make_creature(p,n%3)
+		enemies.append(guard)
+		gate_guards.append(guard)
+	arena_notice="AMBUSH  /  DEFEAT ROOM GUARDS"
+	notice_time=3.0
+	systems.play("boss")
