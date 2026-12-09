@@ -1358,11 +1358,19 @@ func menu_button(box: VBoxContainer, value: String, action: Callable, color: Col
 	b.pressed.connect(func(): systems.play("click",-20.0))
 	return b
 
+func set_game_hud_visible(value: bool) -> void:
+	for child in interface_root.get_children():
+		if child is Control and child!=overlay:
+			child.visible=value
+	for key in pads: pads[key].hide()
+	restart.hide()
+
 func show_menu() -> void:
 	mode="menu"
 	menu_camera_active=true
 	prepare_menu_scene()
 	var box:=make_overlay()
+	set_game_hud_visible(false)
 	var backdrop: ColorRect=overlay.get_child(0)
 	backdrop.color=Color("08152322")
 	var margin: MarginContainer=overlay.get_child(1)
@@ -1389,6 +1397,13 @@ func show_menu() -> void:
 	var pulse:=play_button.create_tween().set_loops()
 	pulse.tween_property(play_button,"self_modulate",Color("c6ffe6"),0.85)
 	pulse.tween_property(play_button,"self_modulate",Color.WHITE,0.85)
+	var entrance:=box.create_tween().set_parallel(true)
+	var delay:=0.0
+	for child in box.get_children():
+		if child is Button or child is Label:
+			child.modulate.a=0.0
+			entrance.tween_property(child,"modulate:a",1.0,0.34).set_delay(delay)
+			delay+=0.055
 
 func toggle_audio() -> void:
 	profile["muted"] = not bool(profile["muted"])
@@ -1399,6 +1414,7 @@ func toggle_audio() -> void:
 func show_stages() -> void:
 	menu_camera_active=false
 	var box := make_overlay()
+	set_game_hud_visible(false)
 	menu_label(box,"SELECT SECTOR",40,Color("78cde9"))
 	for n in range(1,6):
 		var locked := n>int(profile["unlocked"])
@@ -1408,6 +1424,7 @@ func show_stages() -> void:
 func show_armory() -> void:
 	menu_camera_active=false
 	var box := make_overlay()
+	set_game_hud_visible(false)
 	menu_label(box,"ARMORY",46,Color("edc879"))
 	menu_label(box,"CREDITS %d" % int(profile["credits"]),28)
 	for n in range(WEAPONS.size()):
@@ -1484,6 +1501,7 @@ func start_stage(n: int) -> void:
 	await get_tree().process_frame
 	spawn_sector()
 	await get_tree().process_frame
+	set_game_hud_visible(true)
 	overlay.hide()
 	mode="run"
 	systems.play("click")
@@ -1984,7 +2002,7 @@ func install_hero_model() -> void:
 
 func update_hero_animation(moving: bool) -> void:
 	if hero_animation==null: return
-	var name_str: String="Run_Shoot" if moving and shooting_pose>0.0 else ("Run_Gun" if moving else "Idle_Shoot")
+	var name_str: String="Run_Shoot" if moving and shooting_pose>0.0 else ("Run_Gun" if moving else ("Idle_Shoot" if shooting_pose>0.0 else "Idle"))
 	if reload_time>0.0: name_str="Run_Gun" if moving else "Idle"
 	play_model_animation(hero_animation,name_str)
 
@@ -2000,6 +2018,9 @@ func prepare_menu_scene() -> void:
 	if is_instance_valid(menu_model):
 		menu_model.show()
 		select_model_weapon(menu_model,int(profile["equipped"]))
+	else:
+		player.show()
+		hero.rotation.y=PI
 	camera.size=4.7
 	camera.position=Vector3(0,2.65,41.4)
 	camera.look_at(Vector3(0,1.06,36))
